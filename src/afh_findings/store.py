@@ -65,6 +65,10 @@ class Store(ABC):
     def list(self, prefix: str = "") -> Iterator[str]: ...
 
     @abstractmethod
+    def delete(self, key: str) -> None:
+        """Remove one object; a missing key is not an error."""
+
+    @abstractmethod
     def describe(self) -> str: ...
 
 
@@ -155,6 +159,10 @@ class FileStore(Store):
                 key = p.relative_to(self.root).as_posix()
                 if key.startswith(prefix) and not key.endswith(".partial"):
                     yield key
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
+        self._meta_path(key).unlink(missing_ok=True)
 
     def content_type(self, key: str) -> str | None:
         mp = self._meta_path(key)
@@ -263,18 +271,28 @@ class R2Store(Store):
             for obj in page.get("Contents", []):
                 yield obj["Key"]
 
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
 
 def open_store(cfg: Config) -> Store:
+    return open_bucket(cfg, cfg.bucket, cfg.access_key_id, cfg.secret_access_key)
+
+
+def open_bucket(cfg: Config, bucket: str, key_id: str | None, secret: str | None) -> Store:
+    """A store for one bucket. With store = "file:/dir", the bucket is the folder /dir/<bucket>
+    for publications buckets and /dir itself for the findings bucket, as before."""
     if cfg.store.startswith("file:"):
-        return FileStore(Path(cfg.store[len("file:") :]).expanduser())
+        root = Path(cfg.store[len("file:") :]).expanduser()
+        return FileStore(root if bucket == cfg.bucket else root / bucket)
     if cfg.store != "r2":
         raise ValueError(f"unknown store {cfg.store!r}: use 'r2' or 'file:/path'")
     missing = [
         name
         for name, value in (
             ("account_id or endpoint", cfg.r2_endpoint),
-            ("access_key_id", cfg.access_key_id),
-            ("secret_access_key", cfg.secret_access_key),
+            ("access_key_id", key_id),
+            ("secret_access_key", secret),
         )
         if not value
     ]
@@ -284,5 +302,5 @@ def open_store(cfg: Config) -> Store:
             + ", ".join(missing)
             + " (set them in ~/.config/afh-findings/config.toml or AFH_FINDINGS_* env vars)"
         )
-    assert cfg.r2_endpoint and cfg.access_key_id and cfg.secret_access_key
-    return R2Store(cfg.r2_endpoint, cfg.bucket, cfg.access_key_id, cfg.secret_access_key)
+    assert cfg.r2_endpoint and key_id and secret
+    return R2Store(cfg.r2_endpoint, bucket, key_id, secret)

@@ -21,6 +21,7 @@
     "test"
   ],
   "exclude": [
-    "test/global-setup.ts"
+    "test/global-setup.ts",
+    "test/publications-setup.ts"
   ]
 }

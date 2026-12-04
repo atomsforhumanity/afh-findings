@@ -3,5 +3,5 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
-  test: { globalSetup: ["./test/global-setup.ts"] },
+  test: { exclude: ["test/publications.test.ts", "node_modules/**"], globalSetup: ["./test/global-setup.ts"] },
 });

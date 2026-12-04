@@ -1,0 +1,184 @@
+// publications.afh.org (and publications-staging.afh.org): AFH's publications on The Stacks,
+// each joined to the supporting information (SI) this site hosts.
+//
+//   /                         every publication, newest first, from The Stacks' public API
+//   /<slug>/                  one publication: abstract, versions, DOI, citation and its SI
+//   /<slug>/v<N>/...          SI version N, served exactly as uploaded; never changes once
+//                             released on the live site (written by `afh-findings si push`)
+//   /index.json /feed.xml     the catalog for machines, and an Atom feed
+//   /sitemap.xml /robots.txt /_static/*
+//
+// Only versions sealed by their _release.json are served, and only the files it lists, so a
+// half-finished upload is never visible. No header forbids framing: SI figures are embedded
+// in posts on The Stacks and in other SI pages.
+
+import { STATIC_FILES } from "../generated/static";
+import { loadCatalog, loadRelease, loadReleases } from "./catalog";
+import * as pages from "./pages";
+import type { Env, Release } from "./types";
+
+const SHORT = "public, max-age=300";
+const HTML_FILE = "public, max-age=3600";
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const BASE_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+};
+
+export { resetCatalog } from "./catalog";
+
+interface Ctx extends pages.View {
+  bucket: R2Bucket;
+}
+
+function respond(body: BodyInit | null, status: number, type: string, ctx: Ctx, cache = SHORT, extra: Record<string, string> = {}): Response {
+  const headers: Record<string, string> = { ...BASE_HEADERS, "content-type": type, "cache-control": ctx.staging ? "no-store" : cache, ...extra };
+  if (ctx.staging) headers["x-robots-tag"] = "noindex, nofollow";
+  return new Response(body, { status, headers });
+}
+
+const html = (body: string, ctx: Ctx, status = 200) => respond(body, status, "text/html; charset=utf-8", ctx);
+const redirect = (to: string, ctx: Ctx) => respond(null, 301, "text/plain; charset=utf-8", ctx, SHORT, { location: to });
+const notFound = (ctx: Ctx) => html(pages.notFound(ctx), ctx, 404);
+
+const decoded = new Map<string, Uint8Array>();
+
+function serveStatic(rel: string, ctx: Ctx): Response {
+  const file = STATIC_FILES[rel];
+  if (!file || rel === "bar.js") return notFound(ctx);
+  let body: BodyInit;
+  if (file.base64 !== undefined) {
+    let bytes = decoded.get(rel);
+    if (!bytes) {
+      bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+      decoded.set(rel, bytes);
+    }
+    body = bytes;
+  } else {
+    body = file.text ?? "";
+  }
+  return respond(body, 200, file.type, ctx, rel.endsWith(".woff2") ? IMMUTABLE : "public, max-age=3600");
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    const staging = url.hostname === env.STAGING_HOST;
+    const ctx: Ctx = { env, staging, bucket: staging ? env.STAGING : env.LIVE, site: staging ? `https://${env.STAGING_HOST}` : env.SITE_URL.replace(/\/$/, "") };
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return respond("Method not allowed", 405, "text/plain; charset=utf-8", ctx, SHORT, { allow: "GET, HEAD" });
+    }
+    try {
+      const res = await route(req, url, ctx);
+      return req.method === "HEAD" ? new Response(null, { status: res.status, headers: res.headers }) : res;
+    } catch (err) {
+      console.error(err);
+      return respond("Something went wrong. Please try again.", 500, "text/plain; charset=utf-8", ctx, "no-store");
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(req: Request, url: URL, ctx: Ctx): Promise<Response> {
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return notFound(ctx);
+  }
+  switch (path) {
+    case "/": {
+      const catalog = await loadCatalog(ctx.env, ctx.staging);
+      return html(pages.home(catalog, ctx, url.searchParams.get("type")), ctx);
+    }
+    case "/index.json": {
+      const catalog = await loadCatalog(ctx.env, ctx.staging);
+      return respond(JSON.stringify(pages.catalogJson(catalog, ctx), null, 1), 200, "application/json; charset=utf-8", ctx, SHORT, {
+        "access-control-allow-origin": "*",
+      });
+    }
+    case "/feed.xml":
+      return respond(pages.feed(await loadCatalog(ctx.env, ctx.staging), ctx), 200, "application/atom+xml; charset=utf-8", ctx);
+    case "/sitemap.xml":
+      return respond(pages.sitemap(await loadCatalog(ctx.env, ctx.staging), ctx), 200, "application/xml; charset=utf-8", ctx);
+    case "/robots.txt":
+      return respond(
+        ctx.staging ? "User-agent: *\nDisallow: /\n" : `User-agent: *\nAllow: /\nSitemap: ${ctx.site}/sitemap.xml\n`,
+        200,
+        "text/plain; charset=utf-8",
+        ctx,
+      );
+    case "/favicon.ico":
+      return serveStatic("favicon.svg", ctx);
+  }
+  if (path.startsWith("/_static/")) return serveStatic(path.slice("/_static/".length), ctx);
+
+  const m = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/.*)?$/.exec(path);
+  if (!m) return notFound(ctx);
+  const [, slug, rest] = m;
+  if (rest === undefined) return redirect(`/${slug}/${url.search}`, ctx);
+  if (/(^|\/)\.\.?(\/|$)/.test(rest)) return notFound(ctx);
+
+  if (rest === "/") {
+    const catalog = await loadCatalog(ctx.env, ctx.staging);
+    const pub = catalog.publications.find((p) => p.slug === slug) ?? null;
+    const releases = catalog.si.get(slug)?.releases ?? (await loadReleases(ctx.bucket, slug, !ctx.staging));
+    if (!pub && !releases.length) return notFound(ctx);
+    return html(pages.publication(pub, slug, releases, ctx), ctx);
+  }
+
+  const vm = /^\/v(\d+)(\/.*)?$/.exec(rest);
+  if (!vm) return notFound(ctx);
+  const version = Number(vm[1]);
+  if (vm[2] === undefined) return redirect(`/${slug}/v${version}/${url.search}`, ctx);
+  const release = await loadRelease(ctx.bucket, slug, version, !ctx.staging);
+  if (!release) return notFound(ctx);
+  return serveFile(req, ctx, release, vm[2].slice(1));
+}
+
+async function serveFile(req: Request, ctx: Ctx, release: Release, relIn: string): Promise<Response> {
+  let rel = relIn;
+  const base = `/${release.slug}/v${release.version}/`;
+  if (rel === "_release.json") {
+    return respond(JSON.stringify(release, null, 1), 200, "application/json; charset=utf-8", ctx, IMMUTABLE, { "access-control-allow-origin": "*" });
+  }
+  const isDir = rel === "" || rel.endsWith("/");
+  const dir = rel.replace(/\/$/, "");
+  const inDir = (f: { path: string }) => (dir === "" ? true : f.path.startsWith(`${dir}/`));
+  if (isDir || (!release.files.some((f) => f.path === rel) && release.files.some(inDir))) {
+    if (!isDir) return redirect(`${base}${rel}/`, ctx);
+    const index = dir === "" ? "index.html" : `${dir}/index.html`;
+    if (release.files.some((f) => f.path === index)) {
+      rel = index;
+    } else if (release.files.some(inDir)) {
+      const catalog = await loadCatalog(ctx.env, ctx.staging);
+      const pub = catalog.publications.find((p) => p.slug === release.slug) ?? null;
+      return html(pages.listing(release, dir, pub, ctx), ctx);
+    } else {
+      return notFound(ctx);
+    }
+  }
+  const file = release.files.find((f) => f.path === rel);
+  if (!file) return notFound(ctx);
+
+  const isHtml = /\.html?$/i.test(rel);
+  const range = req.headers.has("range") && !isHtml ? req.headers : undefined;
+  const obj = await ctx.bucket.get(`${base.slice(1)}${rel}`, { onlyIf: req.headers, range });
+  if (obj === null) return notFound(ctx);
+  const headers = new Headers(BASE_HEADERS);
+  obj.writeHttpMetadata(headers);
+  if (!headers.get("content-type")) headers.set("content-type", file.type || "application/octet-stream");
+  headers.set("cache-control", ctx.staging ? "no-store" : isHtml ? HTML_FILE : IMMUTABLE);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("etag", obj.httpEtag);
+  if (ctx.staging) headers.set("x-robots-tag", "noindex, nofollow");
+  if (!("body" in obj)) return new Response(null, { status: 304, headers });
+  if (range && obj.range && "offset" in obj.range) {
+    const offset = obj.range.offset ?? 0;
+    const length = obj.range.length ?? obj.size - offset;
+    headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+    headers.set("content-length", String(length));
+    return new Response(obj.body, { status: 206, headers });
+  }
+  headers.set("accept-ranges", "bytes");
+  return new Response(obj.body, { status: 200, headers });
+}

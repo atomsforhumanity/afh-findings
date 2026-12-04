@@ -1,0 +1,270 @@
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import worker, { resetCatalog } from "../src/publications/index";
+import { forgetReleases } from "../src/publications/catalog";
+
+const LIVE = "https://publications.afh.org";
+const STAGING = "https://publications-staging.afh.org";
+const API = "https://api.thestacks.org/api/v1";
+
+const jan = { firstName: "Jan", lastName: "Estrada", orcid: "0000-0002-8063-8623", inByline: true, priority: 1, roles: ["Writing"] };
+const ada = { firstName: "Ada", lastName: "Example", orcid: null, inByline: true, priority: 2 };
+const listed = [
+  {
+    slug: "method-reaction-channel-sampling",
+    title: "Reaction channel sampling from conformer pairs and atom mappings",
+    subtitle: "To find the lowest TS, start a path from every conformer pair.",
+    abstract: "Which TS lies lowest?\n\nWe sample conformer pairs <and> atom mappings.",
+    doi: "10.82153/jkzg-3q44",
+    createdAt: "2026-12-04T05:15:23.115Z",
+    tags: ["Method", "transition states"],
+    contributors: [ada, jan],
+    latestVersionNumber: 2,
+    state: "PUBLISHED",
+    numComments: 3,
+  },
+  {
+    slug: "dataset-reaction-qm-gxtb-reference-ts",
+    title: "Reaction-QM transition states <reoptimized> at g-xTB",
+    subtitle: "111,169 TSs.",
+    abstract: "Data.",
+    doi: "10.82153/7a8b-k763",
+    createdAt: "2026-12-04T06:00:00.000Z",
+    tags: ["Dataset", "Reaction-QM"],
+    contributors: [jan],
+    latestVersionNumber: 1,
+    state: "PUBLISHED",
+    numComments: 0,
+  },
+  { slug: "draft-thing", title: "Draft", createdAt: "2026-12-05T00:00:00Z", state: "DRAFT", tags: [], contributors: [] },
+];
+const details: Record<string, unknown> = {
+  "method-reaction-channel-sampling": {
+    publication: {
+      license: "CC BY",
+      versions: [
+        { versionNumber: 2, doi: "10.82153/jkzg-3q44.2", createdAt: "2026-12-10T00:00:00Z", versionDesc: "Fixed a citation" },
+        { versionNumber: 1, doi: "10.82153/jkzg-3q44.1", createdAt: "2026-12-04T05:15:23Z", versionDesc: null },
+      ],
+      mediaAssets: [{ kind: "image", mimeType: "image/png", publicUrl: "https://thestacks-01.s3.amazonaws.com/p/fig1.png", width: 4200, height: 2682 }],
+      linkedAssets: [{ type: "Code", url: "https://github.com/atomsforhumanity/mepd", name: "mepd" }],
+      stats: { images: 1 },
+    },
+  },
+  "dataset-reaction-qm-gxtb-reference-ts": { publication: { license: "CC0", versions: [], mediaAssets: [], linkedAssets: [] } },
+};
+
+let stacksUp = true;
+let stacksCalls = 0;
+const realFetch = globalThis.fetch;
+
+function mockStacks(): void {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    stacksCalls++;
+    if (!stacksUp) return new Response("down", { status: 503 });
+    if (url.startsWith(`${API}/orgs/atoms-for-humanity/publications`)) {
+      return Response.json({ items: listed, pagination: { total: listed.length, page: 1, perPage: 100 } });
+    }
+    const m = /\/publications\/p\/([^/?]+)$/.exec(url);
+    if (m && details[m[1]]) return Response.json(details[m[1]]);
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+}
+
+const SLUG = "method-reaction-channel-sampling";
+const files: Record<string, { body: string; type: string; title?: string }> = {
+  "index.html": { body: "<!doctype html><meta charset=utf-8><title>SI contents</title><h1>SI</h1>", type: "text/html; charset=utf-8", title: "SI contents" },
+  "figure-tour.html": { body: "<!doctype html><meta charset=utf-8><title>Molecule tour</title><canvas></canvas>", type: "text/html; charset=utf-8", title: "Molecule tour" },
+  "data/barriers.csv": { body: "reaction,barrier\nchair,30.1\nboat,35.4\n", type: "text/csv; charset=utf-8" },
+  "refs.bib": { body: "@article{x, title={T}}\n", type: "text/x-bibtex; charset=utf-8" },
+};
+
+async function release(bucket: R2Bucket, slug: string, version: number, site: string, opts: { feature?: string; omit?: string[] } = {}): Promise<void> {
+  const listedFiles = [];
+  for (const [path, f] of Object.entries(files)) {
+    await bucket.put(`${slug}/v${version}/${path}`, f.body, { httpMetadata: { contentType: f.type } });
+    if (opts.omit?.includes(path)) continue;
+    listedFiles.push({ path, size: f.body.length, sha256: "0".repeat(64), type: f.type, ...(f.title ? { title: f.title } : {}) });
+  }
+  await bucket.put(
+    `${slug}/v${version}/_release.json`,
+    JSON.stringify({ schema: "afh-publications-release/1", slug, version, site, released: "2026-12-05T10:00:00Z", publisher: "Ada", tool: "test", entry: "index.html", feature: opts.feature ?? null, files: listedFiles }),
+  );
+}
+
+const testEnv = { ...env };
+const get = (url: string, init?: RequestInit) => worker.fetch(new Request(url, init), testEnv);
+
+beforeAll(async () => {
+  await release(env.LIVE, SLUG, 1, "live", { feature: "figure-tour.html", omit: ["refs.bib"] });
+  // An interrupted upload: files without a _release.json.
+  await env.LIVE.put(`${SLUG}/v2/index.html`, "half", { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  // SI for a post that isn't public yet (e.g. a draft under review), on staging only.
+  await release(env.STAGING, "result-linus-flagship", 1, "staging");
+  // A version whose folder has no index.html, to get a generated listing.
+  await env.LIVE.put("dataset-reaction-qm-gxtb-reference-ts/v1/tables/ts.csv", "a,b\n1,2\n", { httpMetadata: { contentType: "text/csv; charset=utf-8" } });
+  await env.LIVE.put(
+    "dataset-reaction-qm-gxtb-reference-ts/v1/_release.json",
+    JSON.stringify({ schema: "afh-publications-release/1", slug: "dataset-reaction-qm-gxtb-reference-ts", version: 1, site: "live", released: "2026-12-05T10:00:00Z", publisher: null, tool: "test", entry: null, files: [{ path: "tables/ts.csv", size: 8, sha256: "1".repeat(64), type: "text/csv; charset=utf-8" }] }),
+  );
+});
+
+beforeEach(() => {
+  stacksUp = true;
+  stacksCalls = 0;
+  resetCatalog();
+  forgetReleases();
+  mockStacks();
+});
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+describe("home", () => {
+  it("lists published posts newest first, with the latest featured and SI badges", async () => {
+    const res = await get(`${LIVE}/`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const body = await res.text();
+    expect(body).toContain('aria-label="Latest publication"');
+    const featuredAt = body.indexOf("Latest publication");
+    expect(body.indexOf("Reaction-QM transition states &lt;reoptimized&gt;")).toBeGreaterThan(featuredAt); // escaped
+    expect(body.indexOf("Reaction-QM transition states")).toBeLessThan(body.indexOf("Reaction channel sampling from"));
+    expect(body).not.toContain("Draft");
+    expect(body).toContain(`<a class="si-badge" href="/${SLUG}/v1/">Interactive SI</a>`);
+    expect(body).toContain("Version 2");
+    expect(body).toContain("Jan Estrada");
+    expect(body).toContain('href="/?type=method"');
+    expect(body).toContain("https://thestacks-01.s3.amazonaws.com/p/fig1.png");
+    expect(res.headers.get("x-frame-options")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toBeNull();
+  });
+
+  it("filters by type in the URL", async () => {
+    const body = await (await get(`${LIVE}/?type=dataset`)).text();
+    expect(body).toContain("Dataset publications");
+    expect(body).not.toContain("Reaction channel sampling from");
+    expect(body).toMatch(/aria-current="page">Dataset/);
+  });
+
+  it("keeps working, with a notice, when The Stacks is down", async () => {
+    stacksUp = false;
+    const res = await get(`${LIVE}/`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("didn't answer");
+    // The SI is still served.
+    expect((await get(`${LIVE}/${SLUG}/v1/figure-tour.html`)).status).toBe(200);
+  });
+
+  it("caches the catalog between requests", async () => {
+    await get(`${LIVE}/`);
+    const calls = stacksCalls;
+    await get(`${LIVE}/`);
+    await get(`${LIVE}/${SLUG}/`);
+    expect(stacksCalls).toBe(calls);
+  });
+});
+
+describe("publication page", () => {
+  it("joins the Stacks post to its SI", async () => {
+    const res = await get(`${LIVE}/${SLUG}/`);
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("Reaction channel sampling from conformer pairs and atom mappings");
+    expect(body).toContain("<p>We sample conformer pairs &lt;and&gt; atom mappings.</p>");
+    expect(body).toContain("https://thestacks.org/publications/method-reaction-channel-sampling");
+    expect(body).toContain("https://thestacks.org/publications/method-reaction-channel-sampling/v2");
+    expect(body).toContain("Fixed a citation");
+    expect(body).toContain('href="https://doi.org/10.82153/jkzg-3q44.1"'); // SI v1 goes with Stacks v1
+    expect(body).toContain('<iframe src="/method-reaction-channel-sampling/v1/figure-tour.html" title="Molecule tour"');
+    expect(body).toContain(">Molecule tour</a>");
+    expect(body).toContain("SI version 1");
+    expect(body).not.toContain("SI version 2"); // never sealed
+    expect(body).toContain("Estrada J"); // citation
+    expect(body).toContain("doi = {10.82153/jkzg-3q44}");
+    expect(body).toContain('href="https://orcid.org/0000-0002-8063-8623"');
+    expect(body).toContain(">mepd</a>");
+  });
+
+  it("redirects to the slash form and 404s unknown slugs", async () => {
+    const res = await get(`${LIVE}/${SLUG}`, { redirect: "manual" });
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toBe(`/${SLUG}/`);
+    expect((await get(`${LIVE}/no-such-thing/`)).status).toBe(404);
+  });
+});
+
+describe("SI files", () => {
+  it("serves released files with charset, no framing limits, and long caching", async () => {
+    const res = await get(`${LIVE}/${SLUG}/v1/data/barriers.csv`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(res.headers.get("cache-control")).toContain("immutable");
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    expect(res.headers.get("x-frame-options")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toBeNull();
+    expect(await res.text()).toContain("chair,30.1");
+
+    const page = await get(`${LIVE}/${SLUG}/v1/`);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(page.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(await page.text()).toContain("<h1>SI</h1>"); // served as uploaded, nothing injected
+  });
+
+  it("serves byte ranges", async () => {
+    const res = await get(`${LIVE}/${SLUG}/v1/data/barriers.csv`, { headers: { range: "bytes=0-7" } });
+    expect(res.status).toBe(206);
+    expect(await res.text()).toBe("reaction");
+  });
+
+  it("serves only files the release lists, and only sealed versions", async () => {
+    expect((await get(`${LIVE}/${SLUG}/v1/refs.bib`)).status).toBe(404); // uploaded but not listed
+    expect((await get(`${LIVE}/${SLUG}/v2/`)).status).toBe(404); // no _release.json
+    expect((await get(`${LIVE}/${SLUG}/v1/../v2/index.html`)).status).toBe(404);
+    const rel = await get(`${LIVE}/${SLUG}/v1/_release.json`);
+    expect(((await rel.json()) as { version: number }).version).toBe(1);
+  });
+
+  it("lists a folder without index.html, and redirects folders to their slash form", async () => {
+    const res = await get(`${LIVE}/dataset-reaction-qm-gxtb-reference-ts/v1/`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('href="/dataset-reaction-qm-gxtb-reference-ts/v1/tables/"');
+    const dir = await get(`${LIVE}/dataset-reaction-qm-gxtb-reference-ts/v1/tables`, { redirect: "manual" });
+    expect(dir.status).toBe(301);
+    expect(dir.headers.get("location")).toBe("/dataset-reaction-qm-gxtb-reference-ts/v1/tables/");
+  });
+});
+
+describe("staging", () => {
+  it("is clearly not permanent: banner, noindex, no-store", async () => {
+    const res = await get(`${STAGING}/`);
+    const body = await res.text();
+    expect(body).toContain("<strong>Staging.</strong>");
+    expect(body).toContain("result-linus-flagship"); // SI without a public post yet
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(await (await get(`${STAGING}/robots.txt`)).text()).toContain("Disallow: /");
+    const file = await get(`${STAGING}/result-linus-flagship/v1/figure-tour.html`);
+    expect(file.status).toBe(200);
+    expect(file.headers.get("cache-control")).toBe("no-store");
+    expect(file.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    // Live doesn't see staging.
+    expect((await get(`${LIVE}/result-linus-flagship/v1/figure-tour.html`)).status).toBe(404);
+    expect((await get(`${STAGING}/result-linus-flagship/`)).status).toBe(200);
+  });
+});
+
+describe("machine-readable", () => {
+  it("serves index.json, the feed and the sitemap", async () => {
+    const index = (await (await get(`${LIVE}/index.json`)).json()) as { publications: { slug: string; si: { url: string; feature: string | null }[] }[] };
+    const pub = index.publications.find((p) => p.slug === SLUG)!;
+    expect(pub.si[0].url).toBe(`${LIVE}/${SLUG}/v1/`);
+    expect(pub.si[0].feature).toBe(`${LIVE}/${SLUG}/v1/figure-tour.html`);
+    const feed = await (await get(`${LIVE}/feed.xml`)).text();
+    expect(feed).toContain("<feed");
+    expect(feed).toContain("https://doi.org/10.82153/jkzg-3q44");
+    expect(await (await get(`${LIVE}/sitemap.xml`)).text()).toContain(`${LIVE}/${SLUG}/`);
+    expect(await (await get(`${LIVE}/robots.txt`)).text()).toContain("Sitemap:");
+    expect((await get(`${LIVE}/_static/fonts/source-serif-4.woff2`)).status).toBe(200);
+  });
+});

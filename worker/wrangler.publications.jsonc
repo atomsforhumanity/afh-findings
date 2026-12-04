@@ -1,0 +1,31 @@
+{
+  // publications.afh.org and its staging twin, one Worker reading two buckets.
+  // Deploy: npx wrangler deploy -c wrangler.publications.jsonc
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "afh-publications",
+  "account_id": "0175d48560ecd66a34ecc4fadead4d71",
+  "main": "src/publications/index.ts",
+  "compatibility_date": "2026-10-01",
+  "build": { "command": "node scripts/embed-static.mjs", "watch_dir": ["src", "../static"] },
+  "routes": [
+    { "pattern": "publications.afh.org", "custom_domain": true },
+    { "pattern": "publications-staging.afh.org", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "r2_buckets": [
+    // The Worker only reads, so `wrangler dev --remote` against the real buckets is safe.
+    { "binding": "LIVE", "bucket_name": "afh-publications" },
+    { "binding": "STAGING", "bucket_name": "afh-publications-staging" }
+  ],
+  "vars": {
+    "SITE_URL": "https://publications.afh.org",
+    "STAGING_HOST": "publications-staging.afh.org",
+    "STACKS_API": "https://api.thestacks.org/api/v1",
+    "STACKS_SITE": "https://thestacks.org",
+    "STACKS_ORG": "atoms-for-humanity",
+    // Set to "1" once Image Transformations is on for afh.org with thestacks-01.s3.amazonaws.com
+    // as an allowed source: list pages then load resized figures instead of 4000-px originals.
+    "IMAGE_RESIZE": ""
+  },
+  "observability": { "enabled": true }
+}

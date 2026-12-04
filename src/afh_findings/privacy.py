@@ -34,7 +34,9 @@ class Pattern:
     blocking: bool
 
 
-def patterns(internal_hosts: list[str]) -> list[Pattern]:
+def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
+    """The patterns to scan for. `strict` (supporting information for publications.afh.org)
+    also blocks machine paths such as /nvme1/... and /srv/..., and makes /tmp paths errors."""
     octet = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
     pats = [
         Pattern("home path", re.compile(r"(?:/home|/Users)/(?!runner\b)[a-z_][\w.-]*"), True),
@@ -58,8 +60,16 @@ def patterns(internal_hosts: list[str]) -> list[Pattern]:
         Pattern(
             "email address", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I), False
         ),
-        Pattern("temporary path", re.compile(r"(?<![\w/])/tmp/[\w.-]+"), False),
+        Pattern("temporary path", re.compile(r"(?<![\w/])/tmp/[\w.-]+"), strict),
     ]
+    if strict:
+        pats.append(
+            Pattern(
+                "machine path",
+                re.compile(r"(?<![\w/.:~-])/(?:nvme\d+|srv|scratch|mnt|var/tmp|run/user)/[\w.-]+"),
+                True,
+            )
+        )
     hosts = [h for h in internal_hosts if h]
     try:
         hosts.append(socket.gethostname().split(".")[0])
@@ -113,9 +123,18 @@ def _texts(name: str, raw: bytes, depth: int = 0) -> Iterator[tuple[str, str]]:
 
 
 def scan(
-    bundle_dir: Path, files: list[str], internal_hosts: list[str], allow: list[str]
+    bundle_dir: Path,
+    files: list[str],
+    internal_hosts: list[str],
+    allow: list[str],
+    strict: bool = False,
 ) -> list[Issue]:
-    pats = patterns(internal_hosts)
+    pats = patterns(internal_hosts, strict)
+    allow_hint = (
+        "pass --allow with it if it is fine to publish"
+        if strict
+        else "add to privacy_allow if it is fine to publish"
+    )
     allowed = [a for a in allow if a]
     issues: list[Issue] = []
     for rel in files:
@@ -136,7 +155,7 @@ def scan(
                     issues.append(
                         make(
                             "privacy",
-                            f"{pat.name} {hit!r} (add to privacy_allow if it is fine to publish)",
+                            f"{pat.name} {hit!r} ({allow_hint})",
                             f"{label}:{line}",
                         )
                     )

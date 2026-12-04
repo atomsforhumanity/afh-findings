@@ -1,0 +1,146 @@
+# publications.afh.org
+
+**https://publications.afh.org** shows every Atoms for Humanity publication on
+[The Stacks](https://thestacks.org/organizations/atoms-for-humanity), and hosts each one's
+supporting information (SI): interactive figures, tables and downloads.
+
+- **The list comes from The Stacks.** The site reads The Stacks' public API
+  (`GET /orgs/atoms-for-humanity/publications`), so a post appears here a few minutes after it
+  is published there. Nothing has to be registered.
+- **The SI is ours.** You release it with `afh-findings si push`, as a folder of static files.
+- **The publication's slug on The Stacks joins the two.** SI for
+  `https://thestacks.org/publications/<slug>` lives at `https://publications.afh.org/<slug>/`.
+
+| Address | What |
+|---|---|
+| `/` | Every publication, newest first, with a type filter, search and the latest one featured |
+| `/<slug>/` | One publication: title, summary, authors, DOI, versions, licence, citation, its SI, and a featured interactive figure |
+| `/<slug>/v<N>/...` | SI version N, served exactly as you uploaded it |
+| `/<slug>/v<N>/_release.json` | That version's file list with SHA-256 checksums |
+| `/index.json`, `/feed.xml`, `/sitemap.xml` | The catalog for machines, an Atom feed and a sitemap |
+
+**Staging:** https://publications-staging.afh.org works the same way, from its own bucket. Use
+it to test links from a Stacks draft before release.
+- Versions on staging can be replaced.
+- Every file is deleted 30 days after upload.
+- Pages carry a "Staging" banner and aren't indexed by search engines.
+- Never link to staging from a released Stacks version.
+
+## Versions
+
+SI version N goes with version N of the publication on The Stacks. A released Stacks version
+can't change, so neither can the SI it links to:
+- **A released live version is permanent.** `si push` refuses to change it, and the site serves
+  its files with long-lived caching.
+- **Corrections go in a new version.** Push them as `v<N+1>` along with the publication's next
+  Stacks version.
+- **No new SI for a Stacks version means no new folder.** That version keeps linking to the
+  last SI folder that applies, e.g. `/v1/`.
+
+## Releasing SI
+
+Setup (once): install the tool and ask Colton for the publications upload token. Put the token
+in `~/.config/afh-findings/config.toml` beside any findings settings, and `chmod 600` the file:
+
+```toml
+publisher = "Your Name"
+account_id = "0175d48560ecd66a34ecc4fadead4d71"
+publications_access_key_id = "<r2 access key id>"
+publications_secret_access_key = "<r2 secret access key>"
+```
+
+```bash
+uv tool install git+https://github.com/atomsforhumanity/afh-findings
+```
+
+Then, for a folder `si/` and the post `https://thestacks.org/publications/result-claisen-chair-boat`:
+
+```bash
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --dry-run
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --feature figure-tour.html
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --replace   # iterate
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --feature figure-tour.html  # release
+afh-findings si list
+afh-findings si verify result-claisen-chair-boat 1
+```
+
+What `si push` does:
+- It takes every file in the folder. It skips hidden files (`.DS_Store`, `.git/`) and refuses
+  symbolic links, names containing `? # % \ " < >`, and files named `_release.json`.
+- It runs the privacy scan on every file, archives included, and blocks:
+  - home paths;
+  - machine paths (`/nvme1/...`, `/srv/...`, `/scratch/...`, `/mnt/...`, `/tmp/...`);
+  - private IP addresses;
+  - tailnet and internal host names;
+  - credentials.
+
+  If a flagged string is fine to publish, pass it with `--allow '<text>'`.
+- It sets each file's content type, with `charset=utf-8` for text formats (HTML, CSS, JS, JSON,
+  CSV, BibTeX, SVG, chemistry files).
+- It records the `<title>` of each HTML page. The publication's page lists the SI's pages by
+  these titles, so give every page a real `<title>`.
+- It uploads the files, then seals the version by writing `_release.json` last. Until then, the
+  site serves nothing from that version. If a push is interrupted, running it again finishes it.
+- On the live site it asks for confirmation; `--yes` skips the prompt. `--dry-run` lists what
+  would be uploaded.
+
+`--feature PAGE` names one HTML page, such as an interactive figure, that the publication's page
+on this site shows live in a 16:9 frame.
+
+## Writing SI pages
+
+- **Self-contained.** Inline or bundle scripts, styles, fonts and data. Load nothing from CDNs,
+  so the page still works when downloaded or archived.
+- **Relative links within the version** (`data/barriers.csv`, `figure-tour.html`). Link to other
+  versions or publications with absolute paths (`/<slug>/v1/...`), never `../`.
+- **Framing is allowed.** The site sends no `X-Frame-Options` or CSP `frame-ancestors`, so The
+  Stacks and other pages can embed any SI page.
+  - For an interactive figure inside the post itself, prefer a `:::{iframe}` with a local file,
+    which raven uploads to The Stacks. That copy is versioned with the post.
+  - Put the same file in the SI too.
+  - The Stacks' PDF export screenshots each iframe as it first loads, so make the first view a
+    good static figure.
+- **A footer on each page** with its title and version, the licence (CC0 for AFH's data unless
+  stated), and links to the post on The Stacks and to `https://publications.afh.org/<slug>/`.
+- **Provenance in each page**, for example a `<script type="application/json" id="provenance">`
+  block with:
+  - the generating script, pinned to a pushed GitHub commit;
+  - the data source (qcstore keys or dataset version);
+  - program versions;
+  - the build date.
+- **Licence notices** of any inlined libraries (for example 3Dmol.js, BSD-3-Clause).
+- **Tables as `.csv`**, or `.csv.zip` when large. Not `.csv.gz`: macOS misreads it.
+
+## For admins
+
+Live and staging are served by one Worker, `afh-publications`, configured in
+`worker/wrangler.publications.jsonc`. It reads two private R2 buckets:
+- `afh-publications` for the live site;
+- `afh-publications-staging`, whose lifecycle rule deletes objects after 30 days.
+
+Set up once, with a Cloudflare API token that can edit Workers, R2, Workers Routes and DNS on
+afh.org, exported as `CLOUDFLARE_API_TOKEN`:
+
+```bash
+cd worker && npm ci
+npx wrangler r2 bucket create afh-publications
+npx wrangler r2 bucket create afh-publications-staging
+npx wrangler r2 bucket lifecycle add afh-publications-staging expire-30d --expire-days 30 --force
+npm run deploy:publications   # creates both custom domains and their DNS records
+```
+
+Then create the upload token in the dashboard: R2 → Manage API tokens → *Object Read & Write*,
+limited to the two publications buckets.
+
+Notes:
+- **Local development:** `npm run dev:publications`. For local data, put files with
+  `npx wrangler r2 object put afh-publications/<key> --local -c wrangler.publications.jsonc`.
+  With `--remote` it reads the real buckets, which is safe because the Worker only reads.
+- **Tests:** `npm test` runs the findings and publications tests.
+- **Figure size:** The Stacks stores figures at full size, often 4000+ px wide. To serve resized
+  copies:
+  1. Turn on Image Transformations for afh.org.
+  2. Allow `thestacks-01.s3.amazonaws.com` as a source.
+  3. Set `IMAGE_RESIZE` to `"1"`.
+- **Emergency removal:** a live version can only be taken down by hand, by deleting its
+  `_release.json` in the bucket and purging the cache. Its address then returns 404.
