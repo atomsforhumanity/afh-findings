@@ -52,7 +52,13 @@ def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
         Pattern(
             "credential",
             re.compile(
-                r"(?:ghp_|gho_|github_pat_|sk-ant-|xox[bpas]-|AKIA|ASIA)[A-Za-z0-9_\-]{12,}"
+                # Not inside a longer base64 run: embedded binary data (e.g. orbital volumes in
+                # a 3D viewer) contains "AKIA" and friends by chance. An AWS key id is exactly
+                # 20 characters.
+                r"(?<![A-Za-z0-9+/])(?:"
+                r"(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9+/])"
+                r"|(?:ghp_|gho_|github_pat_|sk-ant-|xox[bpas]-)[A-Za-z0-9_\-]{12,}"
+                r")"
                 r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
             ),
             True,
