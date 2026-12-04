@@ -89,6 +89,8 @@ on this site shows live in a 16:9 frame.
 
 ## Writing SI pages
 
+- **An `index.html` in every version.** Without one, the version's address shows a bare file
+  list. Use it to list the SI's pages and downloads, each with a line on what it holds.
 - **Self-contained.** Inline or bundle scripts, styles, fonts and data. Load nothing from CDNs,
   so the page still works when downloaded or archived.
 - **Relative links within the version** (`data/barriers.csv`, `figure-tour.html`). Link to other

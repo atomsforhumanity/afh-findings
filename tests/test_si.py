@@ -182,3 +182,29 @@ def test_cli_dry_run_then_staging_then_live(
     assert [(r["slug"], r["version"], r["site"]) for r in listed] == [(SLUG, 1, "live")]
     assert run(store, "si", "verify", SLUG, "1") == 0
     assert run(store, *args, "--yes") == 1  # released: refused
+
+
+@pytest.mark.parametrize(
+    ("text", "blocked"),
+    [
+        # Base64 of small integers (3D volume data): "AKIA" by chance inside a long run.
+        ("var vol='AAAAAAAAAKIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';", False),
+        ("data:application/octet-stream;base64,xQ0AKIA0123456789ABCDEFxyz+/AAAA", False),
+        ("blob=AAAAASIAAAAAAAAAAAAAAAAAAAAAAAA", False),
+        # Real-shaped credentials still block.
+        ("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", True),
+        ('{"key": "ASIAABCDEFGHIJKLMNOP"}', True),
+        ("token: ghp_" + "a1B2" * 9, True),
+        ("export ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnop", True),
+        ("-----BEGIN OPENSSH PRIVATE KEY-----", True),
+    ],
+)
+def test_credentials_but_not_base64(tmp_path: Path, cfg: Config, text: str, blocked: bool) -> None:
+    folder = make_si(tmp_path / "si", figure=f"<script>{text}</script>")
+    live, _ = stores(cfg)
+    if blocked:
+        with pytest.raises(si.SIError) as exc:
+            si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+        assert any("credential" in i.message for i in exc.value.issues)
+    else:
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
