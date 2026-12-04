@@ -1,0 +1,184 @@
+"""afh-findings si: write-once SI versions for publications.afh.org, against a local folder."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from afh_findings import cli, si
+from afh_findings.config import Config
+from afh_findings.store import FileStore
+
+SLUG = "result-claisen-chair-boat"
+
+
+def make_si(root: Path, figure: str = "<p>figure</p>") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "index.html").write_text("<!doctype html><meta charset=utf-8><h1>SI</h1>")
+    (root / "figure-tour.html").write_text(
+        f"<!doctype html><meta charset=utf-8><title>Tour of the\n  chair &amp; boat TSs</title>{figure}"
+    )
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / "barriers.csv").write_text("reaction,barrier_kcal\nchair,30.1\nboat,35.4\n")
+    (root / "refs.bib").write_text("@article{x, title={T}}\n")
+    (root / ".DS_Store").write_bytes(b"\x00junk")
+    return root
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Config:
+    c = Config(store=f"file:{tmp_path / 'buckets'}", publisher="Ada Example")
+    c.internal_hosts = ["afh-services", "afh-c01"]
+    return c
+
+
+def run(store: str, *argv: str) -> int:
+    # A settings file that doesn't exist: defaults only, never the user's real config.
+    return cli.main(["--config", "/nonexistent/afh-findings.toml", "--store", store, *argv])
+
+
+def stores(cfg: Config) -> tuple[FileStore, FileStore]:
+    live = si.open_site(cfg, si.site(cfg, staging=False))
+    staging = si.open_site(cfg, si.site(cfg, staging=True))
+    assert isinstance(live, FileStore) and isinstance(staging, FileStore)
+    return live, staging
+
+
+def test_push_releases_once_with_types_and_checksums(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+    with pytest.raises(si.SIError, match="no such file"):
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="nope.html")
+    with pytest.raises(si.SIError, match="must be an HTML page"):
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="refs.bib")
+    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="figure-tour.html")
+    assert [f.path for f in p.files] == [
+        "data/barriers.csv",
+        "figure-tour.html",
+        "index.html",
+        "refs.bib",
+    ]
+    assert p.skipped == [".DS_Store"]
+    release = si.push(p, live, publisher=cfg.publisher)
+    assert release["entry"] == "index.html"
+    assert release["feature"] == "figure-tour.html"
+    titles = {f["path"]: f.get("title") for f in release["files"]}  # type: ignore[union-attr]
+    assert titles["figure-tour.html"] == "Tour of the chair & boat TSs"
+    assert titles["data/barriers.csv"] is None
+    assert live.content_type(f"{SLUG}/v1/figure-tour.html") == "text/html; charset=utf-8"
+    assert live.content_type(f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
+    assert live.content_type(f"{SLUG}/v1/refs.bib") == "text/x-bibtex; charset=utf-8"
+    assert si.verify(live, SLUG, 1) == []
+    rels = si.releases(live)
+    assert [(r["slug"], r["version"], r["site"]) for r in rels] == [(SLUG, 1, "live")]
+
+    # A released live version can't change, even with --replace.
+    with pytest.raises(si.SIError, match="released and can't change"):
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), replace=True)
+    # The next version is fine.
+    si.push(si.plan(folder, SLUG, 2, cfg, live, si.site(cfg, False)), live, publisher=None)
+    assert [r["version"] for r in si.releases(live, SLUG)] == [1, 2]
+
+
+def test_interrupted_push_is_invisible_and_can_finish(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+    # Half an upload: files but no _release.json, plus a stray file the new push doesn't have.
+    live.put_bytes(f"{SLUG}/v1/index.html", b"old", "text/html; charset=utf-8")
+    live.put_bytes(f"{SLUG}/v1/stray.txt", b"stray", "text/plain; charset=utf-8")
+    assert si.releases(live) == []
+    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    assert "interrupted" in p.describe()
+    si.push(p, live, publisher=None)
+    assert live.get(f"{SLUG}/v1/stray.txt") is None
+    assert si.verify(live, SLUG, 1) == []
+
+
+def test_staging_replaces_only_with_replace(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    _, staging = stores(cfg)
+    st = si.site(cfg, True)
+    si.push(si.plan(folder, SLUG, 1, cfg, staging, st), staging, publisher=None)
+    with pytest.raises(si.SIError, match="--replace"):
+        si.plan(folder, SLUG, 1, cfg, staging, st)
+    (folder / "figure-tour.html").write_text("<!doctype html><meta charset=utf-8>new")
+    (folder / "refs.bib").unlink()
+    p = si.plan(folder, SLUG, 1, cfg, staging, st, replace=True)
+    assert p.replace_existing
+    si.push(p, staging, publisher=None)
+    got = staging.get(f"{SLUG}/v1/figure-tour.html")
+    assert got is not None and got[0].endswith(b"new")
+    assert staging.get(f"{SLUG}/v1/refs.bib") is None
+    assert si.verify(staging, SLUG, 1) == []
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "/nvme1/linus-data/runs/42/out.json",
+        "192.168.8.6:5000/linus:latest",
+        "/srv/jobs/colton/run-7",
+        "/tmp/fill/abc",
+        "/home/colton/dev/x.py",
+        "afh-c01",
+    ],
+)
+def test_privacy_scan_blocks_machine_details(tmp_path: Path, cfg: Config, leak: str) -> None:
+    folder = make_si(tmp_path / "si", figure=f'<script>var env={{"path":"{leak}"}}</script>')
+    live, _ = stores(cfg)
+    with pytest.raises(si.SIError) as exc:
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    assert any(i.level == "error" for i in exc.value.issues)
+    # --allow lets a reviewed string through.
+    si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), allow=[leak])
+
+
+def test_scan_leaves_urls_alone(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(
+        tmp_path / "si",
+        figure='<a href="https://example.org/srv/data/mnt/x">ok</a> <a href="data/x.csv">x</a>',
+    )
+    live, _ = stores(cfg)
+    si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+
+
+@pytest.mark.parametrize("slug", ["Result-X", "result_x", "-x", "x--y", "../x", ""])
+def test_bad_slugs(tmp_path: Path, cfg: Config, slug: str) -> None:
+    live, _ = stores(cfg)
+    with pytest.raises(si.SIError, match="slug"):
+        si.plan(make_si(tmp_path / "si"), slug, 1, cfg, live, si.site(cfg, False))
+
+
+def test_reserved_and_awkward_names(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    (folder / "_release.json").write_text("{}")
+    (folder / "what?.html").write_text("x")
+    live, _ = stores(cfg)
+    with pytest.raises(si.SIError) as exc:
+        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    where = {i.path for i in exc.value.issues}
+    assert {"_release.json", "what?.html"} <= where
+
+
+def test_cli_dry_run_then_staging_then_live(
+    tmp_path: Path, cfg: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = make_si(tmp_path / "si")
+    store = cfg.store
+    args = ["si", "push", str(folder), "--slug", SLUG, "--version", "1"]
+    assert run(store, *args, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Dry run: nothing uploaded." in out and "text/csv; charset=utf-8" in out
+    assert run(store, *args, "--staging") == 0
+    assert "deleted after 30 days" in capsys.readouterr().out
+    # Live needs --yes when not on a terminal.
+    assert run(store, *args) == 1
+    assert run(store, *args, "--yes") == 0
+    capsys.readouterr()
+    assert run(store, "si", "list", "--json") == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert [(r["slug"], r["version"], r["site"]) for r in listed] == [(SLUG, 1, "live")]
+    assert run(store, "si", "verify", SLUG, "1") == 0
+    assert run(store, *args, "--yes") == 1  # released: refused

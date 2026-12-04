@@ -1,0 +1,578 @@
+// The pages of publications.afh.org. Same look as afh.org and findings.afh.org (../html.ts):
+// Source Serif 4 headings, Source Sans 3 text, Geist Mono for identifiers, paper and navy.
+// Everything is rendered on the server; the only script is the list's search box and the
+// citation copy buttons, and the pages work without them.
+
+import { BRAND_MARK, CSS, esc, formatBytes } from "../html";
+import { KINDS } from "./catalog";
+import type { Catalog, Contributor, Env, Publication, Release } from "./types";
+
+export interface View {
+  env: Env;
+  staging: boolean;
+  site: string; // this site's origin, for absolute links
+}
+
+const SITE_NAME = "AFH Publications";
+const FINDINGS_URL = "https://findings.afh.org";
+const REPO_URL = "https://github.com/atomsforhumanity/afh-findings";
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+export const longDate = (iso: string | null | undefined): string => {
+  if (!iso) return "";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+};
+
+const kindClass = (kind: string): string => `k-${kind.toLowerCase().replace(/[^a-z]+/g, "-").replace(/-+$/, "")}`;
+const stacksUrl = (v: View, slug: string, version?: number) =>
+  `${v.env.STACKS_SITE}/publications/${encodeURIComponent(slug)}${version ? `/v${version}` : ""}`;
+const doiUrl = (doi: string) => `https://doi.org/${doi}`;
+
+export function personName(c: Contributor): string {
+  return [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+}
+
+function byline(contributors: Contributor[], withOrcid = false): string {
+  const people = contributors.filter((c) => c.inByline);
+  const list = (people.length ? people : contributors).map((c) => {
+    const name = esc(personName(c));
+    return withOrcid && c.orcid
+      ? `${name} <a class="orcid" href="https://orcid.org/${esc(c.orcid)}" title="ORCID ${esc(c.orcid)}" aria-label="ORCID of ${name}">iD</a>`
+      : name;
+  });
+  if (list.length <= 2) return list.join(" and ");
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
+
+const PAGE_CSS = `
+.staging-bar{background:var(--warn-bg);color:var(--warn-fg);border-bottom:1px solid var(--warn-line);font-size:.92rem}
+.staging-bar .wrap{padding-top:.55rem;padding-bottom:.55rem}
+.kind{display:inline-flex;align-items:center;gap:.45rem;font:600 .74rem/1.4 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--kc,var(--blue))}
+.kind::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor;flex:none}
+.k-result{--kc:#3868b8}.k-method{--kc:#496e5c}.k-dataset{--kc:#7a4fa3}.k-resource{--kc:#8a5a14}
+.k-observation{--kc:#9a3f5b}.k-idea,.k-open-question,.k-perspective{--kc:#5e6d78}
+.k-negative-data,.k-informative-failure{--kc:#8a2f22}
+@media (prefers-color-scheme:dark){.k-result{--kc:#9fc0f0}.k-method{--kc:#a9d3bb}.k-dataset{--kc:#cfb2ec}
+.k-resource{--kc:#e9c98f}.k-observation{--kc:#f0b2c4}.k-idea,.k-open-question,.k-perspective{--kc:#b4c5d5}
+.k-negative-data,.k-informative-failure{--kc:#f6b9ae}}
+.label-row{display:flex;flex-wrap:wrap;gap:.3rem .9rem;align-items:center;color:var(--muted);font-size:.88rem;margin-bottom:.6rem}
+.si-badge{display:inline-flex;align-items:center;gap:.35rem;border-radius:3px;padding:.05rem .45rem;background:var(--green-soft);color:var(--green);
+font:600 .7rem/1.6 var(--sans);letter-spacing:.07em;text-transform:uppercase;text-decoration:none}
+a.si-badge:hover{color:var(--green);text-decoration:underline}
+
+.hero{display:grid;gap:1rem;max-width:62rem}
+.hero h1{max-width:20ch}
+.featured{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(1.5rem,4vw,3.5rem);align-items:center;
+margin:clamp(2.5rem,5vw,4rem) 0 0;padding:clamp(1.5rem,3vw,2.5rem);background:var(--bg-2);border:1px solid var(--border);border-radius:4px}
+.featured h2{font-size:clamp(1.7rem,3vw,2.4rem);margin:.2rem 0 .8rem}
+.featured h2 a{text-decoration:none}.featured h2 a:hover{text-decoration:underline;text-decoration-color:var(--blue-light)}
+.featured .dek{color:var(--ink-2);margin:0 0 1rem;font-size:1.08rem}
+.featured .byline{color:var(--ink-2);font-size:.95rem;margin:0}
+.figure{display:block;margin:0;background:#fff;border:1px solid var(--border);border-radius:3px;overflow:hidden}
+.figure img{display:block;width:100%;height:auto;max-height:26rem;object-fit:contain;background:#fff}
+@media (max-width:820px){.featured{grid-template-columns:1fr}.featured .figure{order:-1}}
+
+.controls{display:flex;flex-wrap:wrap;gap:.8rem 1.2rem;align-items:center;justify-content:space-between;margin:clamp(3rem,6vw,4.5rem) 0 0;
+padding-bottom:1rem;border-bottom:1px solid var(--border)}
+.controls h2{margin:0;font-size:clamp(1.4rem,2.2vw,1.8rem)}
+.chips{display:flex;flex-wrap:wrap;gap:.45rem}
+.chip{display:inline-flex;align-items:center;gap:.35rem;min-height:34px;padding:.2rem .7rem;border:1px solid var(--border-strong);border-radius:999px;
+color:var(--ink-2);font-size:.9rem;font-weight:500;text-decoration:none;background:transparent}
+.chip:hover{border-color:var(--blue);color:var(--heading)}
+.chip[aria-current=page]{background:var(--heading);border-color:var(--heading);color:var(--bg)}
+.chip .n{color:inherit;opacity:.7;font-variant-numeric:tabular-nums}
+.search{font:inherit;font-size:.95rem;min-height:38px;width:min(100%,18rem);padding:.35rem .7rem;border:1px solid var(--border-strong);border-radius:3px;
+background:var(--bg-2);color:var(--ink)}
+
+ol.pubs{list-style:none;margin:0;padding:0}
+ol.pubs>li{display:grid;grid-template-columns:minmax(0,1fr) 11rem;gap:1.2rem 2rem;padding:1.8rem 0;border-bottom:1px solid var(--border)}
+ol.pubs>li.noimg{grid-template-columns:minmax(0,1fr)}
+.pub-title{font:450 clamp(1.3rem,2vw,1.6rem)/1.25 var(--serif);letter-spacing:-.02em;color:var(--heading);margin:0;text-wrap:balance}
+.pub-title a{text-decoration:none}.pub-title a:hover{text-decoration:underline;text-decoration-color:var(--blue-light)}
+.dek{color:var(--ink-2);margin:.55rem 0 .7rem;max-width:var(--prose)}
+ol.pubs .dek{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.thumb{display:block;align-self:start;background:#fff;border:1px solid var(--border);border-radius:3px;overflow:hidden;aspect-ratio:4/3}
+.thumb img{width:100%;height:100%;object-fit:contain;display:block}
+@media (max-width:640px){ol.pubs>li{grid-template-columns:1fr}.thumb{display:none}}
+.list-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1.2rem}
+.list-head a{color:var(--ink-2);font-size:.95rem}
+.empty{color:var(--muted);padding:2rem 0}
+
+.pub-head{max-width:52rem}
+.pub-head h1{max-width:28ch}
+.byline{color:var(--ink-2);margin:1.2rem 0 0}
+.orcid{display:inline-block;margin-left:.15rem;padding:0 .22rem;border-radius:2px;background:#a6ce39;color:#fff;font:700 .62rem/1.45 var(--sans);
+text-decoration:none;vertical-align:.15em}
+.orcid:hover{color:#fff;background:#8db32b}
+.button.primary{background:var(--heading);border-color:var(--heading);color:var(--bg)}
+.button.primary:hover{background:var(--blue);border-color:var(--blue);color:#fff}
+.two-col{display:grid;grid-template-columns:minmax(0,1fr) 20rem;gap:clamp(2rem,5vw,4.5rem);margin-top:clamp(2rem,4vw,3rem);align-items:start}
+@media (max-width:900px){.two-col{grid-template-columns:1fr}}
+.abstract p{margin:0 0 1rem;max-width:var(--prose)}
+.side{border-top:2px solid var(--heading);padding-top:.6rem}
+.side dl{margin:0}
+.side dt{color:var(--muted);font:600 .72rem/1.5 var(--sans);letter-spacing:.08em;text-transform:uppercase;margin-top:1rem}
+.side dd{margin:.15rem 0 0;font-size:.95rem;overflow-wrap:anywhere}
+.topics{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.3rem}
+.topics span{border:1px solid var(--border);border-radius:3px;padding:0 .4rem;font-size:.82rem;color:var(--ink-2)}
+.interactive{margin:clamp(2.5rem,5vw,3.5rem) 0 0}
+.interactive .frame{position:relative;width:100%;aspect-ratio:16/9;min-height:420px;border:1px solid var(--border);border-radius:4px;overflow:hidden;background:#fff}
+.interactive iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.interactive figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4rem 1rem;color:var(--muted);font-size:.9rem;margin-top:.6rem}
+.si-version{border:1px solid var(--border);border-radius:4px;padding:1.2rem 1.4rem;margin:1rem 0 0;background:var(--bg-2);max-width:var(--list)}
+.si-version h3{margin:0 0 .3rem;font:600 1.1rem/1.3 var(--sans)}
+.si-version .muted{color:var(--muted);font-size:.9rem}
+.si-version ul.pages{margin:.9rem 0 0;padding:0;list-style:none}
+.si-version ul.pages li{padding:.35rem 0;border-top:1px solid var(--border)}
+.si-version ul.pages a{font-weight:500}
+.si-version details{margin-top:.8rem}
+.si-version summary{cursor:pointer;color:var(--ink-2);font-size:.92rem}
+.cite pre{position:relative;margin:.6rem 0 1.2rem}
+.copy{float:right;font:500 .8rem/1 var(--sans);padding:.35rem .6rem;border:1px solid var(--border-strong);border-radius:3px;background:var(--bg);color:var(--ink-2);cursor:pointer}
+.copy:hover{border-color:var(--blue);color:var(--heading)}
+.muted{color:var(--muted)}
+`;
+
+function header(): string {
+  return `<header class="site-header"><div class="wrap">
+<a class="brand" href="/" aria-label="${SITE_NAME} home">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span><span class="section-name">Publications</span></a>
+<nav class="site-nav" aria-label="Site">
+<a href="/">All publications</a>
+<a href="${FINDINGS_URL}" class="wide">Findings ↗</a>
+<a href="https://www.afh.org" class="wide">afh.org ↗</a>
+</nav></div></header>`;
+}
+
+function footer(v: View): string {
+  const year = new Date().getUTCFullYear();
+  return `<footer class="site-footer"><div class="wrap">
+<div class="cols">
+<div><a class="brand" href="https://www.afh.org">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span></a>
+<p class="tagline">Reviewed research, with the data and tools to check every number.</p></div>
+<div><h2>Publications</h2><ul>
+<li><a href="/">All publications</a></li>
+<li><a href="${esc(v.env.STACKS_SITE)}/organizations/${esc(v.env.STACKS_ORG)}">On The Stacks ↗</a></li>
+<li><a href="/feed.xml">Atom feed</a> · <a href="/index.json">index.json</a></li>
+<li><a href="${FINDINGS_URL}">Findings ↗</a></li></ul></div>
+<div><h2>Atoms for Humanity</h2><ul>
+<li><a href="https://www.afh.org">afh.org ↗</a></li>
+<li><a href="https://github.com/atomsforhumanity">GitHub ↗</a></li>
+<li><a href="${REPO_URL}">Source of this site ↗</a></li></ul></div>
+</div>
+<div class="footer-bottom"><span>© ${year} Atoms for Humanity</span>
+<span>Publications on The Stacks under their stated licence · SI data CC0 unless stated · code MIT</span></div>
+</div></footer>`;
+}
+
+function layout(v: View, opts: { title: string; body: string; description?: string; path: string; image?: string | null; script?: string }): string {
+  const url = `${v.site}${opts.path}`;
+  const desc = opts.description ? esc(opts.description.slice(0, 300)) : "";
+  const staging = v.staging
+    ? `<div class="staging-bar"><div class="wrap"><strong>Staging.</strong> For testing links before release: files here can change and are deleted after 30 days. Don't cite or link to this site from a released publication.</div></div>`
+    : "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(opts.title)}</title>
+${desc ? `<meta name="description" content="${desc}">` : ""}
+${v.staging ? '<meta name="robots" content="noindex,nofollow">' : ""}
+<meta property="og:site_name" content="${SITE_NAME}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${esc(opts.title)}">
+${desc ? `<meta property="og:description" content="${desc}">` : ""}
+<meta property="og:url" content="${esc(url)}">
+${opts.image ? `<meta property="og:image" content="${esc(opts.image)}"><meta name="twitter:card" content="summary_large_image">` : ""}
+<link rel="preload" href="/_static/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/_static/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/_static/fonts.css">
+<link rel="alternate" type="application/atom+xml" title="${SITE_NAME}" href="/feed.xml">
+<link rel="icon" type="image/svg+xml" href="/_static/favicon.svg">
+<style>${CSS}${PAGE_CSS}</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+${staging}
+${header()}
+<main id="main"><div class="wrap">
+${opts.body}
+</div></main>
+${footer(v)}
+${opts.script ? `<script>${opts.script}</script>` : ""}
+</body>
+</html>`;
+}
+
+function latestSI(catalog: Catalog, slug: string): Release | null {
+  const rels = catalog.si.get(slug)?.releases ?? [];
+  return rels.length ? rels[rels.length - 1] : null;
+}
+
+const siHref = (r: Release) => `/${r.slug}/v${r.version}/`;
+
+/** The Stacks stores figures at full size (often 4000+ px). With IMAGE_RESIZE set (and Image
+ * Transformations enabled on the zone, with The Stacks' bucket as an allowed source), list
+ * pages load a resized copy instead. */
+export function imageSrc(v: View, url: string, width: number): string {
+  return v.env.IMAGE_RESIZE ? `/cdn-cgi/image/width=${width},fit=scale-down,format=auto/${url}` : url;
+}
+
+function figureImg(v: View, p: Publication, cls: string, eager = false): string {
+  if (!p.image) return "";
+  const dims = p.image.width && p.image.height ? ` width="${p.image.width}" height="${p.image.height}"` : "";
+  return `<a class="${cls}" href="/${esc(p.slug)}/" tabindex="-1" aria-hidden="true"><img src="${esc(imageSrc(v, p.image.publicUrl, cls === "thumb" ? 480 : 1200))}" alt=""${dims} loading="${eager ? "eager" : "lazy"}" decoding="async"></a>`;
+}
+
+function siBadge(r: Release | null): string {
+  return r ? `<a class="si-badge" href="${siHref(r)}">Interactive SI</a>` : "";
+}
+
+const SEARCH_SCRIPT = `(()=>{const q=document.getElementById("q");if(!q)return;const items=[...document.querySelectorAll("ol.pubs>li")];
+const none=document.getElementById("none");q.hidden=false;q.addEventListener("input",()=>{const t=q.value.trim().toLowerCase();let shown=0;
+for(const li of items){const hit=!t||li.dataset.text.includes(t);li.hidden=!hit;if(hit)shown++}none.hidden=shown>0})})();`;
+
+export function home(catalog: Catalog, v: View, type: string | null): string {
+  const pubs = catalog.publications;
+  const counts = new Map<string, number>();
+  for (const p of pubs) counts.set(p.kind, (counts.get(p.kind) ?? 0) + 1);
+  const kinds = [...counts.keys()].sort((a, b) => {
+    const ia = KINDS.indexOf(a), ib = KINDS.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
+  const active = type ? kinds.find((k) => k.toLowerCase() === type.toLowerCase()) ?? null : null;
+  const shown = active ? pubs.filter((p) => p.kind === active) : pubs;
+  const featured = !active ? pubs[0] : undefined;
+
+  const chip = (label: string, href: string, n: number, current: boolean, kind?: string) =>
+    `<a class="chip${kind ? ` ${kindClass(kind)}` : ""}" href="${href}"${current ? ' aria-current="page"' : ""}>${esc(label)} <span class="n">${n}</span></a>`;
+  const chips = pubs.length
+    ? `<nav class="chips" aria-label="Filter by type">${chip("All", "/", pubs.length, !active)}${kinds
+        .map((k) => chip(k, `/?type=${encodeURIComponent(k.toLowerCase())}`, counts.get(k) ?? 0, active === k, k))
+        .join("")}</nav>`
+    : "";
+
+  const feature = featured
+    ? (() => {
+        const r = latestSI(catalog, featured.slug);
+        return `<section class="featured" aria-label="Latest publication">
+<div>
+<div class="label-row"><span class="kind ${kindClass(featured.kind)}">${esc(featured.kind)}</span><span>Latest · ${esc(longDate(featured.createdAt))}</span></div>
+<h2><a href="/${esc(featured.slug)}/">${esc(featured.title)}</a></h2>
+${featured.subtitle ? `<p class="dek">${esc(featured.subtitle)}</p>` : ""}
+<p class="byline">${byline(featured.contributors)}</p>
+<div class="actions"><a class="button primary" href="${esc(stacksUrl(v, featured.slug))}">Read on The Stacks ↗</a>${
+          r ? `<a class="button" href="${siHref(r)}">Interactive SI →</a>` : `<a class="button" href="/${esc(featured.slug)}/">About this publication →</a>`
+        }</div>
+</div>
+${featured.image ? figureImg(v, featured, "figure", true) : ""}
+</section>`;
+      })()
+    : "";
+
+  const items = shown
+    .filter((p) => p !== featured)
+    .map((p) => {
+      const r = latestSI(catalog, p.slug);
+      const text = [p.title, p.subtitle, p.kind, p.topics.join(" "), p.contributors.map(personName).join(" ")].join(" ").toLowerCase();
+      return `<li class="${p.image ? "" : "noimg"}" data-text="${esc(text)}">
+<div>
+<div class="label-row"><span class="kind ${kindClass(p.kind)}">${esc(p.kind)}</span><span>${esc(longDate(p.createdAt))}</span>${
+        p.latestVersion > 1 ? `<span>Version ${p.latestVersion}</span>` : ""
+      }${siBadge(r)}</div>
+<h3 class="pub-title"><a href="/${esc(p.slug)}/">${esc(p.title)}</a></h3>
+${p.subtitle ? `<p class="dek">${esc(p.subtitle)}</p>` : ""}
+<div class="meta"><span>${byline(p.contributors)}</span>${p.doi ? `<a class="mono" href="${esc(doiUrl(p.doi))}">doi:${esc(p.doi)}</a>` : ""}${
+        p.numComments ? `<span>${p.numComments} comment${p.numComments === 1 ? "" : "s"}</span>` : ""
+      }</div>
+</div>
+${figureImg(v, p, "thumb")}
+</li>`;
+    })
+    .join("\n");
+
+  const stale = catalog.stacksOk ? "" : `<p class="notice warn">The Stacks didn't answer just now, so this list may be out of date.</p>`;
+  const siOnly = v.staging
+    ? [...catalog.si.values()].filter((s) => !pubs.some((p) => p.slug === s.slug))
+    : [];
+  const drafts = siOnly.length
+    ? `<h2>SI without a public post yet</h2><ul>${siOnly
+        .map((s) => `<li><a href="/${esc(s.slug)}/">${esc(s.slug)}</a> · ${s.releases.map((r) => `<a href="${siHref(r)}">v${r.version}</a>`).join(" ")}</li>`)
+        .join("")}</ul>`
+    : "";
+
+  const body = `${stale}
+<section class="hero">
+<p class="eyebrow">Publications</p>
+<h1>Our research, reviewed and open</h1>
+<p class="lede">Atoms for Humanity publishes on <a href="${esc(v.env.STACKS_SITE)}">The Stacks</a>, where every publication gets a DOI and open comments. Here, each one comes with its interactive supporting information: viewers, tables and the data behind every number.</p>
+</section>
+${feature}
+<div class="controls"><div class="list-head"><h2>${active ? esc(`${active} publications`) : "All publications"}</h2><a href="${esc(v.env.STACKS_SITE)}/organizations/${esc(v.env.STACKS_ORG)}">Browse them on The Stacks ↗</a></div>
+<input id="q" class="search" type="search" placeholder="Search titles, topics, authors" aria-label="Search publications" hidden></div>
+<div style="margin-top:1rem">${chips}</div>
+${items ? `<ol class="pubs">${items}</ol>` : featured ? "" : `<p class="empty">No publications yet.</p>`}
+<p id="none" class="empty" hidden>Nothing matches that search.</p>
+${drafts}`;
+  return layout(v, {
+    title: active ? `${active} publications · ${SITE_NAME}` : `${SITE_NAME}: reviewed research from Atoms for Humanity`,
+    description: "Atoms for Humanity's publications on The Stacks, each with its interactive supporting information.",
+    path: active ? `/?type=${encodeURIComponent(active.toLowerCase())}` : "/",
+    image: featured?.image?.publicUrl ?? null,
+    body,
+    script: SEARCH_SCRIPT,
+  });
+}
+
+export function citation(p: Publication): { text: string; bibtex: string } {
+  const people = p.contributors.filter((c) => c.inByline);
+  const authors = people.length ? people : p.contributors;
+  const year = p.createdAt.slice(0, 4);
+  const textAuthors = authors.map((c) => `${c.lastName ?? ""}${c.firstName ? ` ${c.firstName.charAt(0)}` : ""}`.trim()).join(", ");
+  const doi = p.doi ? ` https://doi.org/${p.doi}` : "";
+  const text = `${textAuthors}. (${year}). ${p.title}. The Stacks.${doi}`;
+  const key = `${(authors[0]?.lastName ?? "afh").toLowerCase().replace(/[^a-z]/g, "")}${year}${p.slug.split("-").slice(1, 3).join("")}`;
+  const bib = [
+    `@misc{${key},`,
+    `  title = {${p.title}},`,
+    `  author = {${authors.map((c) => `${c.lastName ?? ""}, ${c.firstName ?? ""}`).join(" and ")}},`,
+    `  year = {${year}},`,
+    `  publisher = {The Stacks},`,
+    p.doi ? `  doi = {${p.doi}},` : "",
+    `  url = {https://thestacks.org/publications/${p.slug}}`,
+    `}`,
+  ].filter(Boolean);
+  return { text, bibtex: bib.join("\n") };
+}
+
+const COPY_SCRIPT = `document.querySelectorAll("button.copy").forEach(b=>{b.hidden=false;b.addEventListener("click",async()=>{
+const t=document.getElementById(b.dataset.for).innerText;try{await navigator.clipboard.writeText(t);b.textContent="Copied"}catch{b.textContent="Select and copy"}
+setTimeout(()=>b.textContent="Copy",1800)})});`;
+
+function siSection(slug: string, releases: Release[], pub: Publication | null, v: View): string {
+  if (!releases.length) {
+    return `<h2 id="si">Supporting information</h2><p class="muted">No supporting information has been released here for this publication yet.</p>`;
+  }
+  const versions = [...releases].reverse().map((r) => {
+    const sv = pub?.versions.find((x) => x.versionNumber === r.version);
+    const pages = r.files.filter((f) => /\.html?$/i.test(f.path) && !f.path.includes("/") || f.path.endsWith("/index.html"));
+    const listed = pages.length
+      ? `<ul class="pages">${pages
+          .sort((a, b) => (a.path === "index.html" ? -1 : b.path === "index.html" ? 1 : a.path.localeCompare(b.path)))
+          .map((f) => `<li><a href="${siHref(r)}${esc(f.path)}">${esc(f.title || f.path)}</a> <span class="muted mono">${esc(f.path)}</span></li>`)
+          .join("")}</ul>`
+      : "";
+    const total = r.files.reduce((n, f) => n + f.size, 0);
+    const goes = sv
+      ? `Goes with version ${r.version} of the publication${sv.doi ? ` (<a class="mono" href="${esc(doiUrl(sv.doi))}">doi:${esc(sv.doi)}</a>)` : ""}.`
+      : pub
+        ? `For version ${r.version} of the publication, not yet released on The Stacks.`
+        : "";
+    const rows = r.files
+      .map((f) => `<tr><td><a href="${siHref(r)}${esc(f.path)}">${esc(f.path)}</a></td><td>${esc(formatBytes(f.size))}</td><td class="mono">${esc(f.sha256.slice(0, 12))}…</td></tr>`)
+      .join("");
+    return `<div class="si-version">
+<h3><a href="${siHref(r)}">SI version ${r.version}</a></h3>
+<p class="muted">Released ${esc(longDate(r.released))} · ${r.files.length} file${r.files.length === 1 ? "" : "s"}, ${esc(formatBytes(total))}${
+      r.entry ? "" : ""
+    }. ${goes} Files in a released version never change.</p>
+${listed}
+<details><summary>All files and checksums</summary><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table></div>
+<p class="muted">Full list with checksums: <a href="${siHref(r)}_release.json">_release.json</a></p></details>
+</div>`;
+  });
+  return `<h2 id="si">Supporting information</h2>
+<p class="prose">Interactive figures, tables and data for this publication, hosted by Atoms for Humanity. ${
+    v.staging ? "Once released on the live site, each version's address stays the same for good" : "Each version's address stays the same for good"
+  }: <span class="mono">${esc(v.env.SITE_URL.replace(/\/$/, ""))}/${esc(slug)}/v<i>N</i>/</span>.</p>
+${versions.join("\n")}`;
+}
+
+export function publication(pub: Publication | null, slug: string, releases: Release[], v: View): string {
+  const latest = releases.length ? releases[releases.length - 1] : null;
+  const feature = [...releases].reverse().find((r) => r.feature);
+  const featureBlock = feature?.feature
+    ? (() => {
+        const file = feature.files.find((f) => f.path === feature.feature);
+        const src = `${siHref(feature)}${feature.feature}`;
+        return `<figure class="interactive">
+<div class="frame"><iframe src="${esc(src)}" title="${esc(file?.title ?? "Interactive figure")}" loading="lazy" allowfullscreen></iframe></div>
+<figcaption><span>Interactive figure from SI version ${feature.version}${file?.title ? `: ${esc(file.title)}` : ""}</span><a href="${esc(src)}">Open full screen ↗</a></figcaption>
+</figure>`;
+      })()
+    : "";
+
+  if (!pub) {
+    const body = `<a class="back" href="/">← All publications</a>
+<div class="pub-head"><p class="eyebrow">Supporting information</p><h1 class="long mono">${esc(slug)}</h1>
+<p class="lede">${v.staging ? "This SI has no public post on The Stacks yet. When the post is published under this slug, its details appear here." : "This publication isn't public on The Stacks yet."}</p></div>
+${featureBlock}
+${siSection(slug, releases, null, v)}`;
+    return layout(v, { title: `${slug} · ${SITE_NAME}`, path: `/${slug}/`, body });
+  }
+
+  const cite = citation(pub);
+  const abstract = (pub.abstract ?? "")
+    .split(/\n{2,}/)
+    .map((para) => para.trim())
+    .filter(Boolean)
+    .map((para) => `<p>${esc(para)}</p>`)
+    .join("");
+  const versionsList = pub.versions.length
+    ? pub.versions
+        .map((x) => `<div><a href="${esc(stacksUrl(v, pub.slug, x.versionNumber))}">Version ${x.versionNumber}</a> · ${esc(longDate(x.createdAt))}${x.versionDesc ? ` · ${esc(x.versionDesc)}` : ""}</div>`)
+        .join("")
+    : `<div>Version ${pub.latestVersion}</div>`;
+  const assets = pub.linkedAssets.length
+    ? `<dt>Linked on The Stacks</dt><dd>${pub.linkedAssets
+        .map((a) => `<div><a href="${esc(a.url)}">${esc(a.name || a.type || a.url)}</a>${a.type ? ` <span class="muted">(${esc(a.type)})</span>` : ""}</div>`)
+        .join("")}</dd>`
+    : "";
+
+  const body = `<a class="back" href="/">← All publications</a>
+<div class="pub-head">
+<div class="label-row"><span class="kind ${kindClass(pub.kind)}">${esc(pub.kind)}</span><span>${esc(longDate(pub.createdAt))}</span>${
+    pub.latestVersion > 1 ? `<span>Version ${pub.latestVersion}</span>` : ""
+  }</div>
+<h1 class="long">${esc(pub.title)}</h1>
+${pub.subtitle ? `<p class="lede">${esc(pub.subtitle)}</p>` : ""}
+<p class="byline">${byline(pub.contributors, true)} · Atoms for Humanity</p>
+<div class="actions"><a class="button primary" href="${esc(stacksUrl(v, pub.slug))}">Read on The Stacks ↗</a>${
+    latest ? `<a class="button" href="${siHref(latest)}">Interactive SI →</a>` : ""
+  }<a href="#cite">Cite</a>${pub.numComments ? `<a href="${esc(stacksUrl(v, pub.slug))}#comments">${pub.numComments} comment${pub.numComments === 1 ? "" : "s"}</a>` : ""}</div>
+</div>
+${featureBlock}
+<div class="two-col">
+<div>
+<h2 style="margin-top:0">Abstract</h2>
+<div class="abstract">${abstract || `<p class="muted">See the publication on The Stacks.</p>`}</div>
+${siSection(pub.slug, releases, pub, v)}
+<section class="cite" id="cite"><h2>Cite</h2>
+<button class="copy" data-for="cite-text" hidden>Copy</button><pre id="cite-text">${esc(cite.text)}</pre>
+<button class="copy" data-for="cite-bib" hidden>Copy</button><pre id="cite-bib">${esc(cite.bibtex)}</pre></section>
+</div>
+<aside class="side" aria-label="About this publication"><dl>
+${pub.doi ? `<dt>DOI</dt><dd><a class="mono" href="${esc(doiUrl(pub.doi))}">${esc(pub.doi)}</a></dd>` : ""}
+<dt>Versions on The Stacks</dt><dd>${versionsList}</dd>
+${pub.license ? `<dt>Licence</dt><dd>${esc(pub.license)}</dd>` : ""}
+${pub.topics.length ? `<dt>Topics</dt><dd class="topics">${pub.topics.map((t) => `<span>${esc(t)}</span>`).join("")}</dd>` : ""}
+${assets}
+<dt>Comments</dt><dd><a href="${esc(stacksUrl(v, pub.slug))}">Discuss on The Stacks ↗</a></dd>
+</dl></aside>
+</div>`;
+  return layout(v, {
+    title: `${pub.title} · ${SITE_NAME}`,
+    description: pub.subtitle ?? pub.abstract ?? undefined,
+    path: `/${pub.slug}/`,
+    image: pub.image?.publicUrl ?? null,
+    body,
+    script: COPY_SCRIPT,
+  });
+}
+
+export function listing(release: Release, dir: string, pub: Publication | null, v: View): string {
+  const prefix = dir ? `${dir}/` : "";
+  const entries = new Map<string, { size: number; isDir: boolean; title?: string }>();
+  for (const f of release.files) {
+    if (!f.path.startsWith(prefix)) continue;
+    const rest = f.path.slice(prefix.length);
+    const [head, ...more] = rest.split("/");
+    const e = entries.get(head) ?? { size: 0, isDir: more.length > 0, title: more.length ? undefined : f.title };
+    e.size += f.size;
+    entries.set(head, e);
+  }
+  const base = `/${release.slug}/v${release.version}/${prefix}`;
+  const rows = [...entries.entries()]
+    .sort(([a, x], [b, y]) => Number(y.isDir) - Number(x.isDir) || a.localeCompare(b))
+    .map(
+      ([name, e]) =>
+        `<tr><td><a href="${esc(base + name)}${e.isDir ? "/" : ""}">${esc(name)}${e.isDir ? "/" : ""}</a>${e.title ? ` <span class="muted">${esc(e.title)}</span>` : ""}</td><td>${esc(formatBytes(e.size))}</td></tr>`,
+    )
+    .join("");
+  const title = pub?.title ?? release.slug;
+  const body = `<a class="back" href="/${esc(release.slug)}/">← ${esc(title)}</a>
+<p class="eyebrow">Supporting information · version ${release.version}</p>
+<h1 class="long mono">/${esc(prefix || "")}</h1>
+<div class="table-wrap" style="margin-top:2rem"><table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return layout(v, { title: `${title}: SI v${release.version} · ${SITE_NAME}`, path: base, body });
+}
+
+export function notFound(v: View): string {
+  return layout(v, {
+    title: `Not found · ${SITE_NAME}`,
+    path: "/",
+    body: `<p class="eyebrow">404</p><h1>Nothing here</h1><p class="lede">This address isn't a publication or a released version of its supporting information. <a href="/">See all publications</a>.</p>`,
+  });
+}
+
+export function catalogJson(catalog: Catalog, v: View): unknown {
+  const si = (slug: string) =>
+    (catalog.si.get(slug)?.releases ?? []).map((r) => ({
+      version: r.version,
+      url: `${v.site}${siHref(r)}`,
+      released: r.released,
+      feature: r.feature ? `${v.site}${siHref(r)}${r.feature}` : null,
+      files: r.files.length,
+    }));
+  return {
+    schema: "afh-publications-index/1",
+    site: v.site,
+    stacks_ok: catalog.stacksOk,
+    publications: catalog.publications.map((p) => ({
+      slug: p.slug,
+      title: p.title,
+      subtitle: p.subtitle,
+      kind: p.kind,
+      topics: p.topics,
+      authors: p.contributors.filter((c) => c.inByline).map(personName),
+      published: p.createdAt,
+      latest_version: p.latestVersion,
+      doi: p.doi,
+      stacks_url: stacksUrl(v, p.slug),
+      page: `${v.site}/${p.slug}/`,
+      si: si(p.slug),
+    })),
+  };
+}
+
+const xmlEsc = (s: string) => esc(s);
+
+export function feed(catalog: Catalog, v: View): string {
+  const updated = catalog.publications[0]?.createdAt ?? new Date(catalog.builtAt).toISOString();
+  const entries = catalog.publications
+    .slice(0, 50)
+    .map(
+      (p) => `<entry>
+<title>${xmlEsc(p.title)}</title>
+<link href="${xmlEsc(`${v.site}/${p.slug}/`)}"/>
+<link rel="related" href="${xmlEsc(stacksUrl(v, p.slug))}"/>
+<id>${xmlEsc(p.doi ? doiUrl(p.doi) : `${v.site}/${p.slug}/`)}</id>
+<published>${xmlEsc(p.createdAt)}</published>
+<updated>${xmlEsc(p.versions.length ? p.versions[p.versions.length - 1].createdAt : p.createdAt)}</updated>
+${p.contributors.filter((c) => c.inByline).map((c) => `<author><name>${xmlEsc(personName(c))}</name></author>`).join("")}
+<category term="${xmlEsc(p.kind)}"/>
+<summary>${xmlEsc(p.subtitle ?? "")}</summary>
+</entry>`,
+    )
+    .join("\n");
+  return `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>${SITE_NAME}</title>
+<link href="${xmlEsc(v.site)}/"/>
+<link rel="self" href="${xmlEsc(v.site)}/feed.xml"/>
+<id>${xmlEsc(v.site)}/</id>
+<updated>${xmlEsc(updated)}</updated>
+${entries}
+</feed>
+`;
+}
+
+export function sitemap(catalog: Catalog, v: View): string {
+  const urls = [`${v.site}/`, ...catalog.publications.map((p) => `${v.site}/${p.slug}/`)];
+  return `<?xml version="1.0" encoding="utf-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `<url><loc>${xmlEsc(u)}</loc></url>`).join("\n")}
+</urlset>
+`;
+}

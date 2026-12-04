@@ -18,6 +18,17 @@ afh-findings publish my-finding --revise F0012 --change corrected --summary "A t
 afh-findings status F0012 retract --reason "The benchmark set was mislabelled"
 ```
 
+## publications.afh.org
+
+The same tool releases supporting information (SI) for AFH's publications on The Stacks to
+**https://publications.afh.org**, which lists every publication from The Stacks' API and joins
+each one to its SI by the publication's slug. See [docs/publications.md](docs/publications.md).
+
+```
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging   # try it
+afh-findings si push si/ --slug result-claisen-chair-boat --version 1             # release for good
+```
+
 ## For agents
 
 The `findings` skill in [research-skills](https://github.com/atomsforhumanity/research-skills)

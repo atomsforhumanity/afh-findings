@@ -25,6 +25,14 @@ class Config:
     secret_access_key: str | None = None
     publisher: str | None = None
     site_url: str = "https://findings.afh.org"
+    # publications.afh.org: supporting information for publications on The Stacks (`si`).
+    # Without their own keys, the findings keys are tried (a token that covers all buckets).
+    publications_bucket: str = "afh-publications"
+    publications_url: str = "https://publications.afh.org"
+    publications_staging_bucket: str = "afh-publications-staging"
+    publications_staging_url: str = "https://publications-staging.afh.org"
+    publications_access_key_id: str | None = None
+    publications_secret_access_key: str | None = None
     affiliation: str | None = "Atoms for Humanity"
     # Host and machine names that must never appear in published files.
     internal_hosts: list[str] = field(
@@ -65,4 +73,6 @@ def load(path: Path = CONFIG_PATH, env: dict[str, str] | None = None) -> Config:
         else:
             setattr(cfg, name, value)
     cfg.site_url = cfg.site_url.rstrip("/")
+    cfg.publications_url = cfg.publications_url.rstrip("/")
+    cfg.publications_staging_url = cfg.publications_staging_url.rstrip("/")
     return cfg
