@@ -44,6 +44,14 @@ class Config:
         default_factory=lambda: ["afh-services", "melodi", "afh-c01", "afh-k3s"]
     )
 
+    def publications_credentials(self) -> tuple[str | None, str | None]:
+        """R2 keys for the publications buckets; without their own, the findings keys (a
+        token that covers every bucket)."""
+        return (
+            self.publications_access_key_id or self.access_key_id,
+            self.publications_secret_access_key or self.secret_access_key,
+        )
+
     @property
     def r2_endpoint(self) -> str | None:
         if self.endpoint:

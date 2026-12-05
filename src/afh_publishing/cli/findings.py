@@ -9,9 +9,16 @@ import sys
 import tempfile
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from afh_publishing import TOOL
-from afh_publishing.cli.common import confirm, load_config, print_issues
+from afh_publishing.cli.common import (
+    SubParsers,
+    confirm,
+    load_config,
+    print_issues,
+    require_publisher,
+)
 from afh_publishing.clock import now
 from afh_publishing.errors import PublishingError
 from afh_publishing.findings import bundle, checks, preview, publish, registry
@@ -87,11 +94,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 def cmd_publish(args: argparse.Namespace) -> int:
     cfg = load_config(args)
-    if not cfg.publisher:
-        print(
-            'Set publisher = "Your Name" in ~/.config/afh-publishing/config.toml (or --publisher).',
-            file=sys.stderr,
-        )
+    if not require_publisher(cfg):
         return 1
     change = {"type": args.change, "summary": args.summary} if args.change else None
     if bool(args.change) != bool(args.summary):
@@ -225,14 +228,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
-def register(sub: argparse._SubParsersAction, *, hidden: bool = False) -> None:  # type: ignore[type-arg]
+def register(sub: SubParsers, *, hidden: bool = False) -> None:
     """Add the findings commands to `sub`. With hidden=True they are the old top-level
     spelling (`afh-findings publish ...`): they work but stay out of --help."""
 
-    def cmd(name: str, **kwargs: object) -> argparse.ArgumentParser:
+    def cmd(name: str, **kwargs: Any) -> argparse.ArgumentParser:
         if hidden:
             kwargs.pop("help", None)
-        return sub.add_parser(name, **kwargs)  # type: ignore[arg-type]
+        return sub.add_parser(name, **kwargs)
 
     s = cmd("new", help="start a finding from the template")
     s.add_argument("dir")

@@ -154,8 +154,9 @@ def main(out: Path) -> None:
 
         dump = {}
         for key in store.list(""):
+            info = store.head(key)
             dump[key] = {
-                "content_type": store.content_type(key) or "application/octet-stream",
+                "content_type": (info and info.content_type) or "application/octet-stream",
                 "data": base64.b64encode((store.root / key).read_bytes()).decode(),
             }
     out.parent.mkdir(parents=True, exist_ok=True)

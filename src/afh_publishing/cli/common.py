@@ -9,6 +9,8 @@ from pathlib import Path
 from afh_publishing import config
 from afh_publishing.issues import Issue
 
+SubParsers = argparse._SubParsersAction  # what add_subparsers() returns
+
 
 def load_config(args: argparse.Namespace) -> config.Config:
     """Settings, with the command line's --config, --store and --publisher applied."""
@@ -36,3 +38,14 @@ def confirm(question: str, yes: bool) -> bool:
         print("Not a terminal: pass --yes to go ahead without a prompt.", file=sys.stderr)
         return False
     return input("[y/N] ").strip().lower() in ("y", "yes")
+
+
+def require_publisher(cfg: config.Config) -> bool:
+    """Published records name who published them; say how to set it if it isn't set."""
+    if cfg.publisher:
+        return True
+    print(
+        'Set publisher = "Your Name" in ~/.config/afh-publishing/config.toml (or --publisher).',
+        file=sys.stderr,
+    )
+    return False

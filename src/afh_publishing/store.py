@@ -1,16 +1,16 @@
-"""Where findings live: Cloudflare R2, or a local folder with the same rules.
+"""Buckets: Cloudflare R2 through its S3 API, or a local folder that follows the same rules
+(for tests and rehearsals).
 
-Only two writes are conditional, and they carry the whole consistency story:
-- a version is claimed by creating its finding.json with If-None-Match: * (R2 checks this
-  atomically, so two publishers can never get the same number), and
-- the registry is replaced with If-Match on the ETag that was read.
-Everything else is written once into a prefix the claim already owns.
+Consistency rests on conditional writes, which R2 checks atomically:
+- If-None-Match: * creates a key only if it doesn't exist. Findings claim a version number
+  with it, SI claims a live version (_claim.json), and both seal a version with it.
+- If-Match replaces a key only if it is unchanged since it was read (the findings registry).
+Everything else is written into a prefix that a claim already owns.
 """
 
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import shutil
@@ -23,6 +23,7 @@ from typing import Any
 from afh_publishing.config import Config
 
 MULTIPART_THRESHOLD = 64 * 1024**2
+MAX_CONNECTIONS = 64  # enough for the CLI's 32 parallel workers
 
 
 class PreconditionFailed(Exception):
@@ -35,6 +36,7 @@ class ObjectInfo:
     size: int
     etag: str
     metadata: dict[str, str]
+    content_type: str | None = None
 
 
 class Store(ABC):
@@ -73,6 +75,10 @@ class Store(ABC):
         """The names of the folders directly under the prefix ("" or ending in "/")."""
 
     @abstractmethod
+    def sha256(self, key: str) -> str | None:
+        """The SHA-256 of an object, streamed rather than held in memory; None if missing."""
+
+    @abstractmethod
     def sizes(self, prefix: str) -> dict[str, int]:
         """Every key under the prefix, with its size in bytes."""
 
@@ -107,6 +113,8 @@ class FileStore(Store):
 
     @contextlib.contextmanager
     def _lock(self) -> Iterator[None]:
+        import fcntl  # POSIX only, and only the folder store needs it
+
         with (self.root / ".meta" / ".lock").open("a") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
@@ -134,7 +142,11 @@ class FileStore(Store):
         if mp.is_file():
             meta = json.loads(mp.read_text())
         return ObjectInfo(
-            key, p.stat().st_size, self._etag(p.read_bytes()), meta.get("metadata", {})
+            key,
+            p.stat().st_size,
+            self._etag(p.read_bytes()),
+            meta.get("metadata", {}),
+            meta.get("content_type"),
         )
 
     def _write_meta(self, key: str, content_type: str, metadata: dict[str, str] | None) -> None:
@@ -192,9 +204,11 @@ class FileStore(Store):
             raise TypeError("a folder store copies only from another folder store")
         self.put_file(key, src._path(key), content_type, metadata)
 
-    def content_type(self, key: str) -> str | None:
-        mp = self._meta_path(key)
-        return json.loads(mp.read_text())["content_type"] if mp.is_file() else None
+    def sha256(self, key: str) -> str | None:
+        from afh_publishing.files import sha256_file
+
+        p = self._path(key)
+        return sha256_file(p) if p.is_file() else None
 
 
 class R2Store(Store):
@@ -202,9 +216,17 @@ class R2Store(Store):
 
     def __init__(self, endpoint: str, bucket: str, key_id: str, secret: str) -> None:
         import boto3
+        from boto3.s3.transfer import TransferConfig
         from botocore.config import Config as BotoConfig
 
         self.bucket = bucket
+        # One transfer config for every upload: big files go up in 64 MB parts, a few at a
+        # time, so 32 parallel uploads don't become hundreds of threads.
+        self.transfer = TransferConfig(
+            multipart_threshold=MULTIPART_THRESHOLD,
+            multipart_chunksize=MULTIPART_THRESHOLD,
+            max_concurrency=4,
+        )
         self.endpoint = endpoint
         self.client = boto3.client(
             "s3",
@@ -215,6 +237,7 @@ class R2Store(Store):
             config=BotoConfig(
                 signature_version="s3v4",
                 retries={"max_attempts": 5, "mode": "standard"},
+                max_pool_connections=MAX_CONNECTIONS,
                 # R2 doesn't need boto3's newer default checksum headers.
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
@@ -253,7 +276,9 @@ class R2Store(Store):
             if code in ("NoSuchKey", "404", "NotFound") or status == 404:
                 return None
             raise
-        return ObjectInfo(key, obj["ContentLength"], obj["ETag"], obj.get("Metadata", {}))
+        return ObjectInfo(
+            key, obj["ContentLength"], obj["ETag"], obj.get("Metadata", {}), obj.get("ContentType")
+        )
 
     def put_bytes(
         self, key, data, content_type, *, if_none_match=False, if_match=None, metadata=None
@@ -281,17 +306,28 @@ class R2Store(Store):
         return str(resp["ETag"])
 
     def put_file(self, key, path, content_type, metadata=None) -> None:
-        from boto3.s3.transfer import TransferConfig
-
         self.client.upload_file(
             str(path),
             self.bucket,
             key,
             ExtraArgs={"ContentType": content_type, "Metadata": metadata or {}},
-            Config=TransferConfig(
-                multipart_threshold=MULTIPART_THRESHOLD, multipart_chunksize=MULTIPART_THRESHOLD
-            ),
+            Config=self.transfer,
         )
+
+    def sha256(self, key: str) -> str | None:
+        from botocore.exceptions import ClientError
+
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            code, status = self._code(exc)
+            if code in ("NoSuchKey", "404") or status == 404:
+                return None
+            raise
+        h = hashlib.sha256()
+        for chunk in obj["Body"].iter_chunks(1 << 20):
+            h.update(chunk)
+        return h.hexdigest()
 
     def list(self, prefix: str = "") -> Iterator[str]:
         paginator = self.client.get_paginator("list_objects_v2")

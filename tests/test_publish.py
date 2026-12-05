@@ -39,7 +39,7 @@ def test_publish_numbers_and_files(bundle_dir, cfg, store):
     assert "private" not in manifest and "scratch disk" not in json.dumps(manifest)
     assert manifest["license"] == {"text": "CC-BY-4.0", "data": "CC0-1.0", "code": "MIT"}
     assert manifest["authors"][0]["affiliation"] == cfg.affiliation
-    assert store.content_type("F0001/v1/index.html").startswith("text/html")
+    assert store.head("F0001/v1/index.html").content_type.startswith("text/html")
     assert publish.verify(store, "F0001") == []
 
 
@@ -224,3 +224,14 @@ def test_pull_then_revise(tmp_path, cfg, store):
     assert r.version == 2
     with pytest.raises(PublishingError, match="not empty"):
         publish.pull(store, "F0001", 1, dest)
+
+
+def test_reindex_refuses_if_the_registry_changed_meanwhile(tmp_path, cfg, store) -> None:
+    pub(make_bundle(tmp_path / "a"), cfg, store)
+    rebuilt = registry.rebuild(store)
+    # A publish lands between the rebuild and its write.
+    pub(make_bundle(tmp_path / "b"), cfg, store)
+    with pytest.raises(PublishingError, match="changed while it was being rebuilt"):
+        registry.write(store, rebuilt)
+    registry.write(store, registry.rebuild(store))
+    assert len(registry.load(store)[0]["findings"]) == 2
