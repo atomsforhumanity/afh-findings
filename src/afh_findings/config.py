@@ -1,4 +1,5 @@
-"""Settings: defaults, then ~/.config/afh-findings/config.toml, then AFH_FINDINGS_* env vars."""
+"""Settings: defaults, then ~/.config/afh-publishing/config.toml (or the older
+~/.config/afh-findings/config.toml), then AFH_PUBLISHING_* (or AFH_FINDINGS_*) env vars."""
 
 from __future__ import annotations
 
@@ -7,10 +8,14 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+NEW_CONFIG_PATH = CONFIG_DIR / "afh-publishing" / "config.toml"
+OLD_CONFIG_PATH = CONFIG_DIR / "afh-findings" / "config.toml"
+# The tool was called afh-findings until 2026-12-05; its settings file still works.
 CONFIG_PATH = (
-    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    / "afh-findings"
-    / "config.toml"
+    NEW_CONFIG_PATH
+    if NEW_CONFIG_PATH.is_file() or not OLD_CONFIG_PATH.is_file()
+    else OLD_CONFIG_PATH
 )
 
 
@@ -63,7 +68,7 @@ def load(path: Path = CONFIG_PATH, env: dict[str, str] | None = None) -> Config:
                 value = cfg.internal_hosts + [h for h in value if h not in cfg.internal_hosts]
             setattr(cfg, key, value)
     for name in names:
-        value = env.get(f"AFH_FINDINGS_{name.upper()}")
+        value = env.get(f"AFH_PUBLISHING_{name.upper()}", env.get(f"AFH_FINDINGS_{name.upper()}"))
         if value is None:
             continue
         if name == "internal_hosts":

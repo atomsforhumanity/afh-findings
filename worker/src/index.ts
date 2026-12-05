@@ -1,4 +1,4 @@
-// findings.afh.org: a read-only view of the R2 bucket the afh-findings CLI publishes into.
+// findings.afh.org: a read-only view of the R2 bucket that `afh-publish finding` publishes into.
 //
 //   /                       all findings (from _registry/index.json)
 //   /Fnnnn/...              the latest version, served in place

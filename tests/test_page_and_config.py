@@ -33,3 +33,27 @@ def test_config_layers(tmp_path):
     assert cfg.r2_endpoint == "https://abc.r2.cloudflarestorage.com"
     assert cfg.site_url == "https://x.org"
     assert "lab-box" in cfg.internal_hosts and "melodi" in cfg.internal_hosts
+
+
+def test_new_env_prefix_wins_and_old_still_works(tmp_path):
+    from afh_findings.config import load
+
+    path = tmp_path / "none.toml"
+    cfg = load(path, env={"AFH_FINDINGS_ACCOUNT_ID": "old", "AFH_PUBLISHING_PUBLISHER": "Ada"})
+    assert cfg.account_id == "old" and cfg.publisher == "Ada"
+    cfg = load(path, env={"AFH_FINDINGS_ACCOUNT_ID": "old", "AFH_PUBLISHING_ACCOUNT_ID": "new"})
+    assert cfg.account_id == "new"
+
+
+def test_finding_word_is_optional():
+    from afh_findings.cli import _drop_finding_word
+
+    assert _drop_finding_word(["finding", "publish", "x"]) == ["publish", "x"]
+    assert _drop_finding_word(["--store", "file:/d", "finding", "check", "x"]) == [
+        "--store",
+        "file:/d",
+        "check",
+        "x",
+    ]
+    assert _drop_finding_word(["si", "push", "finding"]) == ["si", "push", "finding"]
+    assert _drop_finding_word(["publish", "x"]) == ["publish", "x"]

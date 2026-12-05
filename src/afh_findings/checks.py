@@ -18,7 +18,7 @@ from afh_findings import manifest as mf
 from afh_findings.config import Config
 from afh_findings.issues import Issue, error, warning
 
-# Text from `afh-findings new` that must be replaced before publishing.
+# Text from `afh-publish finding new` that must be replaced before publishing.
 TEMPLATE_MARKERS = ("your claim as a sentence", "Your Name", "Write two or three sentences")
 GITHUB_REPO = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/@#].*)?$")
 CHECK_TIMEOUT = 30 * 60
@@ -139,7 +139,7 @@ def _repo_visibility(url: str) -> str:
     """'public', 'private' or 'unknown' for a code URL (GitHub is checked without a login)."""
     m = GITHUB_REPO.match(url)
     target = f"https://github.com/{m.group(1)}/{m.group(2)}" if m else url.split("#")[0]
-    req = urllib.request.Request(target, method="HEAD", headers={"User-Agent": "afh-findings"})
+    req = urllib.request.Request(target, method="HEAD", headers={"User-Agent": "afh-publishing"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             return "public" if resp.status < 400 else "unknown"

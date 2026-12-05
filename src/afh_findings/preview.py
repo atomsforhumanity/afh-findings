@@ -175,7 +175,7 @@ def serve(
             private_code=[],
             affiliation=cfg.affiliation,
             site_url=cfg.site_url,
-            tool_version=f"afh-findings {__version__}",
+            tool_version=f"afh-publishing {__version__}",
         )
         meta = page.meta(built.manifest, latest=version, preview=True)
         values = bundle.placeholder_values(

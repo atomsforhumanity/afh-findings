@@ -165,7 +165,7 @@ def collect(
     for rel in files:
         first = rel.split("/", 1)[0]
         if rel in GENERATED:
-            issues.append(error("reserved", f"{rel} is written by afh-findings; remove it", rel))
+            issues.append(error("reserved", f"{rel} is written by afh-publishing; remove it", rel))
         elif first.startswith("_"):
             issues.append(error("reserved", "top-level names starting with '_' are reserved", rel))
         elif fnmatch.fnmatch(rel, "F[0-9][0-9][0-9][0-9]-v*.zip*"):

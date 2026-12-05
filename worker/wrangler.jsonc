@@ -13,7 +13,7 @@
   ],
   "vars": {
     "SITE_URL": "https://findings.afh.org",
-    "FEEDBACK_URL": "https://github.com/atomsforhumanity/afh-findings/issues/new"
+    "FEEDBACK_URL": "https://github.com/atomsforhumanity/afh-publishing/issues/new"
   },
   "observability": { "enabled": true }
 }
