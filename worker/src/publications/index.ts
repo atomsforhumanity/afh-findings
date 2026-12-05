@@ -231,5 +231,6 @@ async function sendObject(req: Request, ctx: Ctx, key: string, type: string | nu
     return new Response(obj.body, { status: 206, headers });
   }
   headers.set("accept-ranges", "bytes");
+  headers.set("content-length", String(obj.size)); // also on HEAD, for download tools
   return new Response(obj.body, { status: 200, headers });
 }

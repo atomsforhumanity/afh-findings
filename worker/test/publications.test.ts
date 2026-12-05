@@ -276,6 +276,8 @@ describe("large and shared SI", () => {
     expect(data.status).toBe(200);
     expect(data.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(data.headers.get("cache-control")).toContain("immutable");
+    const head = await get(`${LIVE}/${big}/v1/files/paths.xyz.gz`, { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe("10");
     const ranged = await get(`${LIVE}/${big}/v1/files/paths.xyz.gz`, { headers: { range: "bytes=2-4" } });
     expect(ranged.status).toBe(206);
     expect(await ranged.text()).toBe("234");

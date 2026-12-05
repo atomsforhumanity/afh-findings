@@ -336,13 +336,23 @@ def cmd_si_list(args: argparse.Namespace) -> int:
 
 def cmd_si_verify(args: argparse.Namespace) -> int:
     cfg = _cfg(args)
-    problems = si.verify(
-        si.open_site(cfg, si.site(cfg, args.staging)), args.slug, args.version, full=args.full
-    )
+    store = si.open_site(cfg, si.site(cfg, args.staging))
+    problems = si.verify(store, args.slug, args.version, full=args.full)
     for p in problems:
         print(f"  {p}")
-    print("OK: every file matches its checksum" if not problems else f"{len(problems)} problem(s)")
-    return 0 if not problems else 1
+    if problems:
+        print(f"{len(problems)} problem(s)")
+        return 1
+    got = store.get(f"{args.slug}/v{args.version}/{si.RELEASE}")
+    count = int(json.loads(got[0]).get("file_count") or 0) if got else 0
+    if args.full or count <= si.INLINE_FILES_MAX:
+        print("OK: every file matches its checksum")
+    else:
+        print(
+            f"OK: all {count:,} files are there with their recorded sizes "
+            "(--full also checks every checksum)"
+        )
+    return 0
 
 
 def cmd_si_promote(args: argparse.Namespace) -> int:
