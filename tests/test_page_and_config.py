@@ -54,6 +54,9 @@ def test_command_groups_and_the_old_spelling():
     assert p.parse_args(["findings", "check", "x"]).func is findings.cmd_check
     assert p.parse_args(["--store", "file:/d", "finding", "list"]).func is findings.cmd_list
     assert p.parse_args(["si", "list"]).func is si.cmd_si_list
+    # Global options after the group word, as before the CLI was split.
+    assert p.parse_args(["finding", "--store", "file:/d", "list"]).store == "file:/d"
+    assert p.parse_args(["si", "--store", "file:/d", "list"]).store == "file:/d"
     # `afh-findings publish x`, as before the rename; kept out of --help.
     assert p.parse_args(["publish", "x"]).func is findings.cmd_publish
     assert "reindex" not in p.format_help()

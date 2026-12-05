@@ -103,6 +103,15 @@ export function parseRange(header: string | null): ByteRange | null {
   return end >= offset ? { offset, length: end - offset + 1 } : null;
 }
 
+/** Whether the precondition R2 reported failing was If-Match/If-Unmodified-Since (412) rather
+ * than If-None-Match/If-Modified-Since (304). */
+function preconditionFailed(req: Request, obj: R2Object): boolean {
+  const ifMatch = req.headers.get("if-match");
+  if (ifMatch && ifMatch.trim() !== "*" && !ifMatch.split(",").some((t) => t.trim().replace(/^W\//, "") === obj.httpEtag)) return true;
+  const since = req.headers.get("if-unmodified-since");
+  return !ifMatch && since !== null && obj.uploaded.getTime() > Date.parse(since);
+}
+
 /**
  * An R2 object as an HTTP response: stored metadata and ETag, 304 for a matching
  * If-None-Match/If-Modified-Since, 412 for a failed If-Match/If-Unmodified-Since, 206 for
@@ -115,8 +124,10 @@ export async function serveObject(req: Request, bucket: R2Bucket, key: string, o
     if (!head) return null;
     const start = typeof range.suffix === "number" ? Math.max(0, head.size - range.suffix) : range.offset ?? 0;
     if (start >= head.size) {
-      return respond(null, 416, "text/plain; charset=utf-8", { cache: CACHE.none, headers: { "content-range": `bytes */${head.size}` } });
+      return respond(null, 416, "text/plain; charset=utf-8", { cache: CACHE.none, headers: { ...opts.headers, "content-range": `bytes */${head.size}` } });
     }
+    // Clamp a range that runs past the end to the object, as RFC 9110 asks.
+    if (typeof range.offset === "number" && typeof range.length === "number") range.length = Math.min(range.length, head.size - range.offset);
   }
   const conditional = opts.conditional !== false;
   const obj = await bucket.get(key, { ...(conditional ? { onlyIf: req.headers } : {}), ...(range ? { range: range as R2Range } : {}) });
@@ -128,10 +139,7 @@ export async function serveObject(req: Request, bucket: R2Bucket, key: string, o
   headers.set("cache-control", opts.cache);
   if (conditional) headers.set("etag", obj.httpEtag);
   headers.set("accept-ranges", opts.ranges === false ? "none" : "bytes");
-  if (!("body" in obj)) {
-    const failedMatch = req.headers.has("if-match") || req.headers.has("if-unmodified-since");
-    return new Response(null, { status: failedMatch ? 412 : 304, headers });
-  }
+  if (!("body" in obj)) return new Response(null, { status: preconditionFailed(req, obj) ? 412 : 304, headers });
   if (range) {
     // From the request's own range and the object's size, not obj.range, whose shape
     // differs between R2 and its local emulation.

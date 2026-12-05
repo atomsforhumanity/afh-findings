@@ -26,10 +26,16 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=TOOL)
     p.add_argument("--config", help="settings file (default ~/.config/afh-publishing/config.toml)")
     p.add_argument("--store", help="'r2' (default) or 'file:/path' to publish into a local folder")
+    # --config and --store also work after the group word: `finding --store X list`.
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--config", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    shared.add_argument("--store", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="command", metavar="{finding,si}", required=True)
-    group = sub.add_parser("finding", aliases=["findings"], help="findings at findings.afh.org")
+    group = sub.add_parser(
+        "finding", aliases=["findings"], help="findings at findings.afh.org", parents=[shared]
+    )
     findings.register(group.add_subparsers(dest="finding_command", required=True))
-    si.register(sub)
+    si.register(sub, parents=[shared])
     findings.register(sub, hidden=True)  # the old spelling: `afh-findings publish ...`
     return p
 

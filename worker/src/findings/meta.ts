@@ -1,5 +1,5 @@
 // What gets added to every finding page: citation tags, the finding's description as JSON,
-// and the header bar script. Mirrors src/afh_findings/page.py.
+// and the header bar script. Mirrors src/afh_publishing/findings/page.py.
 
 import { esc } from "../shared/html";
 import type { Env, FindingEntry, Manifest } from "./types";

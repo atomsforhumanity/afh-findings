@@ -402,6 +402,16 @@ def _seal(
         store.delete(prefix + CLAIM)
 
 
+def _release_claim(store: Store, prefix: str, claim_id: str | None) -> None:
+    """After a failed run, give the version back, so the same command can simply be run
+    again (unless another run has taken it over meanwhile)."""
+    if claim_id is None:
+        return
+    got = store.get(prefix + CLAIM)
+    if got is not None and json.loads(got[0]).get("id") == claim_id:
+        store.delete(prefix + CLAIM)
+
+
 def run_parallel(
     jobs: list[Any],
     fn: Callable[[Any], Any],
@@ -435,6 +445,21 @@ def push(
         if store.head(p.prefix + RELEASE) is not None:
             raise PublishingError(f"{p.slug} v{p.version} was released meanwhile; nothing uploaded")
         claim_id = _claim(store, p.prefix, publisher, resume)
+    try:
+        return _upload_and_seal(p, store, claim_id, publisher, progress, workers)
+    except BaseException:
+        _release_claim(store, p.prefix, claim_id)
+        raise
+
+
+def _upload_and_seal(
+    p: Plan,
+    store: Store,
+    claim_id: str | None,
+    publisher: str | None,
+    progress: Callable[[str], None],
+    workers: int,
+) -> dict[str, Any]:
     if p.replace_existing:
         store.delete(p.prefix + RELEASE)  # unpublish first, so the site never mixes versions
     wanted = {p.prefix + f.path for f in p.files}
@@ -495,6 +520,27 @@ def promote(
     src = json.loads(got[0])
     files = release_files(staging, prefix, src)
     claim_id = _claim(live.store, prefix, publisher, resume)
+    try:
+        return _copy_and_seal(
+            staging, live, prefix, src, files, claim_id, publisher, progress, workers
+        )
+    except BaseException:
+        _release_claim(live.store, prefix, claim_id)
+        raise
+
+
+def _copy_and_seal(
+    staging: Store,
+    live: Target,
+    prefix: str,
+    src: dict[str, Any],
+    files: list[dict[str, Any]],
+    claim_id: str,
+    publisher: str | None,
+    progress: Callable[[str], None],
+    workers: int,
+) -> dict[str, Any]:
+    slug, version = src["slug"], int(src["version"])
     wanted = {prefix + f["path"] for f in files} | {prefix + CLAIM}
     stale = [k for k in live.store.list(prefix) if k not in wanted]
     run_parallel(stale, live.store.delete, workers=workers, progress=progress, verb="deleted")

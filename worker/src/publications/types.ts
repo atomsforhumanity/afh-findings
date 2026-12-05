@@ -1,5 +1,5 @@
 // publications.afh.org: the shapes it reads. Releases are written by `afh-publish si push`
-// (src/afh_findings/si.py); publications come from The Stacks' public API
+// (src/afh_publishing/si.py); publications come from The Stacks' public API
 // (https://api.thestacks.org/api/v1/docs).
 
 export interface Env {

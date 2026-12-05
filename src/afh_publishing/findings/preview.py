@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             data = static_file(rel)
             if data is None:
                 return self._send(404, b"not found", "text/plain; charset=utf-8")
-            ctype = "font/woff2" if rel.endswith(".woff2") else files.content_type(rel)
+            ctype = files.content_type(rel)
             return self._send(200, data, ctype)
         if path in ("/", f"/{fid}", f"/{fid}/v{v}"):
             return self._send(HTTPStatus.FOUND, b"", "text/plain", {"Location": f"/{fid}/"})
