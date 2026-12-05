@@ -1,5 +1,5 @@
-// The shapes the Python publisher writes. Keep in sync with src/afh_findings/registry.py
-// (index.json) and src/afh_findings/manifest.py (finding.json).
+// The shapes the Python publisher writes. Keep in sync with src/afh_publishing/findings/registry.py
+// (index.json) and src/afh_publishing/findings/manifest.py (finding.json).
 
 export interface Env {
   FINDINGS: R2Bucket;

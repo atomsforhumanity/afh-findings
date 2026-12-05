@@ -384,3 +384,35 @@ def test_storage_errors_are_one_line_not_a_traceback(
     rc = cli.main(["si", "list"])
     assert rc == 1
     assert capsys.readouterr().err.startswith("storage error: Unable to locate credentials")
+
+
+def test_a_failed_live_push_gives_its_claim_back(
+    tmp_path: Path, cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+
+    def broken(*_a: Any, **_k: Any) -> None:
+        raise OSError("network down")
+
+    monkeypatch.setattr(FileStore, "put_file", broken)
+    with pytest.raises(OSError):
+        si.push(plan(cfg, folder), publisher="Ada")
+    assert live.get(f"{SLUG}/v1/{si.CLAIM}") is None
+    monkeypatch.undo()
+    si.push(plan(cfg, folder), publisher="Ada")  # the same command, no --resume needed
+    assert si.verify(live, SLUG, 1).problems == []
+
+
+def test_big_compressed_files_say_they_were_only_partly_scanned(
+    tmp_path: Path, cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+
+    from afh_publishing import privacy
+
+    monkeypatch.setattr(privacy, "SCAN_LIMIT", 1000)
+    folder = make_si(tmp_path / "si")
+    (folder / "data" / "big.csv.gz").write_bytes(gzip.compress(b"x,y\n" * 1000))
+    p = plan(cfg, folder)
+    assert any("scan whole" in i.message for i in p.warnings)

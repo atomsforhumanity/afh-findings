@@ -96,12 +96,15 @@ def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
     return pats
 
 
-def _inflate(opener: Callable[[io.BytesIO], Any], raw: bytes) -> bytes:
+TRUNCATED = " (only its first 256 MB scanned)"
+
+
+def _inflate(opener: Callable[[io.BytesIO], Any], raw: bytes) -> tuple[bytes, bool]:
     """Up to SCAN_LIMIT bytes of a compressed file, so a small archive can't expand into
-    gigabytes in memory. Anything past the limit isn't scanned."""
+    gigabytes in memory, and whether there was more."""
     with opener(io.BytesIO(raw)) as fh:
-        data: bytes = fh.read(SCAN_LIMIT)
-        return data
+        data: bytes = fh.read(SCAN_LIMIT + 1)
+    return data[:SCAN_LIMIT], len(data) > SCAN_LIMIT
 
 
 def _texts(name: str, raw: bytes, depth: int = 0) -> Iterator[tuple[str, str]]:
@@ -122,17 +125,17 @@ def _texts(name: str, raw: bytes, depth: int = 0) -> Iterator[tuple[str, str]]:
                     if not info.is_dir() and info.file_size <= SCAN_LIMIT:
                         yield from _texts(f"{name}!{info.filename}", zf.read(info), depth + 1)
             return
-        if lower.endswith(".gz"):
-            yield from _texts(
-                name[:-3], _inflate(lambda b: gzip.GzipFile(fileobj=b), raw), depth + 1
-            )
-            return
-        if lower.endswith(".xz"):
-            yield from _texts(name[:-3], _inflate(lzma.LZMAFile, raw), depth + 1)
-            return
-        if lower.endswith(".bz2"):
-            yield from _texts(name[:-4], _inflate(bz2.BZ2File, raw), depth + 1)
-            return
+        openers: dict[str, Callable[[io.BytesIO], Any]] = {
+            ".gz": lambda b: gzip.GzipFile(fileobj=b),
+            ".xz": lzma.LZMAFile,
+            ".bz2": bz2.BZ2File,
+        }
+        for ext, opener in openers.items():
+            if lower.endswith(ext):
+                data, more = _inflate(opener, raw)
+                inner = name[: -len(ext)]
+                yield from _texts(inner + TRUNCATED if more else inner, data, depth + 1)
+                return
     except (OSError, EOFError, lzma.LZMAError, tarfile.TarError, zipfile.BadZipFile):
         return
     head = raw[:8192]
@@ -164,6 +167,10 @@ def scan(
         raw = path.read_bytes()
         reported = 0
         for label, text in _texts(rel, raw):
+            if label.endswith(TRUNCATED):
+                issues.append(
+                    warning("privacy", "too large to scan whole; check the rest yourself", label)
+                )
             for pat in pats:
                 for m in pat.regex.finditer(text):
                     hit = m.group(0)

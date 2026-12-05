@@ -23,6 +23,8 @@ DRY_RUN_LISTED = 200  # files a dry run lists before it summarises (all of them 
 
 def cmd_si_push(args: argparse.Namespace) -> int:
     cfg = load_config(args)
+    if not args.dry_run and not require_publisher(cfg):  # before a scan that can take minutes
+        return 1
     target = si.target(cfg, args.staging)
     options = si.PushOptions(
         replace=args.replace,
@@ -55,8 +57,6 @@ def cmd_si_push(args: argparse.Namespace) -> int:
             print(f"  ... and {len(p.files) - len(shown):,} more (-v lists them all)")
         print("Dry run: nothing uploaded.")
         return 0
-    if not require_publisher(cfg):
-        return 1
     if target.site.live and not confirm(
         "A released version can't be changed or taken back. Release it?", args.yes
     ):
@@ -157,10 +157,12 @@ def cmd_si_promote(args: argparse.Namespace) -> int:
     return 0
 
 
-def register(sub: SubParsers) -> None:
+def register(sub: SubParsers, parents: list[argparse.ArgumentParser] | None = None) -> None:
     """Add the `si` command group to `sub`."""
     s = sub.add_parser(
-        "si", help="supporting information for publications on The Stacks (publications.afh.org)"
+        "si",
+        help="supporting information for publications on The Stacks (publications.afh.org)",
+        parents=parents or [],
     )
     si_sub = s.add_subparsers(dest="si_command", required=True)
     t = si_sub.add_parser(

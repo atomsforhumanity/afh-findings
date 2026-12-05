@@ -106,8 +106,8 @@ async function route(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     const catalog = await loadCatalog(ctx.env, ctx.staging);
     const pub = catalog.publications.find((p) => p.slug === slug) ?? null;
     const si = catalog.si.get(slug);
-    // The catalog holds every slug with SI; only a slug it doesn't know needs a look.
-    const releases = si?.releases ?? (pub ? [] : await loadReleases(ctx.bucket, slug, ctx.staging ? "staging" : "live"));
+    // The catalog's SI view is up to 30 s old; a slug it doesn't list may have SI released since.
+    const releases = si?.releases ?? (await loadReleases(ctx.bucket, slug, ctx.staging ? "staging" : "live"));
     const shared = si?.shared ?? [];
     if (!pub && !releases.length && !shared.length) return notFound(ctx);
     return html(pages.publication(pub, slug, releases, shared, catalog, ctx), ctx);
@@ -174,7 +174,7 @@ async function serveLarge(req: Request, ctx: Ctx, release: Release, prefix: stri
     const entries: pages.ListEntry[] = [
       ...page.delimitedPrefixes.map((p) => ({ name: p.slice(at).replace(/\/$/, ""), size: null, isDir: true })),
       ...page.objects
-        .filter((o) => rel !== "" || !o.key.endsWith(`/${CLAIM}`))
+        .filter((o) => rel !== "" || !/\/(_claim|_release)\.json$/.test(o.key))
         .map((o) => ({ name: o.key.slice(at), size: o.size, isDir: false })),
     ];
     const pub = await publicationFor(ctx, release.slug);
