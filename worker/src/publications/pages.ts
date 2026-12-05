@@ -4,7 +4,7 @@
 // citation copy buttons, and the pages work without them.
 
 import { encodePath } from "../shared/http";
-import { BRAND_MARK, CSS, esc, formatBytes, safeHref } from "../shared/html";
+import { esc, formatBytes, page, safeHref, type Chrome } from "../shared/html";
 import { KINDS } from "./catalog";
 import type { Catalog, Contributor, Env, Publication, Release, SharedSI } from "./types";
 
@@ -16,7 +16,6 @@ export interface View {
 
 const SITE_NAME = "AFH Publications";
 const FINDINGS_URL = "https://findings.afh.org";
-const REPO_URL = "https://github.com/atomsforhumanity/afh-publishing";
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export const longDate = (iso: string | null | undefined): string => {
@@ -136,75 +135,38 @@ text-decoration:none;vertical-align:.15em}
 .muted{color:var(--muted)}
 `;
 
-function header(): string {
-  return `<header class="site-header"><div class="wrap">
-<a class="brand" href="/" aria-label="${SITE_NAME} home">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span><span class="section-name">Publications</span></a>
-<nav class="site-nav" aria-label="Site">
-<a href="/">All publications</a>
-<a href="${FINDINGS_URL}" class="wide">Findings ↗</a>
-<a href="https://www.afh.org" class="wide">afh.org ↗</a>
-</nav></div></header>`;
+function chrome(v: View): Chrome {
+  return {
+    siteName: SITE_NAME,
+    section: "Publications",
+    nav: [
+      { href: "/", label: "All publications" },
+      { href: FINDINGS_URL, label: "Findings ↗", wide: true },
+      { href: "https://www.afh.org", label: "afh.org ↗", wide: true },
+    ],
+    tagline: "Open research, with the data and tools to check every number.",
+    footerTitle: "Publications",
+    footerLinks: [
+      { href: "/", label: "All publications" },
+      { href: `${v.env.STACKS_SITE}/organizations/${v.env.STACKS_ORG}`, label: "On The Stacks ↗" },
+      { href: "/feed.xml", label: "Atom feed" },
+      { href: "/index.json", label: "index.json" },
+      { href: FINDINGS_URL, label: "Findings ↗" },
+    ],
+    licence: "Publications on The Stacks under their stated licence · SI data CC0 unless stated · code MIT",
+  };
 }
 
-function footer(v: View): string {
-  const year = new Date().getUTCFullYear();
-  return `<footer class="site-footer"><div class="wrap">
-<div class="cols">
-<div><a class="brand" href="https://www.afh.org">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span></a>
-<p class="tagline">Open research, with the data and tools to check every number.</p></div>
-<div><h2>Publications</h2><ul>
-<li><a href="/">All publications</a></li>
-<li><a href="${esc(v.env.STACKS_SITE)}/organizations/${esc(v.env.STACKS_ORG)}">On The Stacks ↗</a></li>
-<li><a href="/feed.xml">Atom feed</a> · <a href="/index.json">index.json</a></li>
-<li><a href="${FINDINGS_URL}">Findings ↗</a></li></ul></div>
-<div><h2>Atoms for Humanity</h2><ul>
-<li><a href="https://www.afh.org">afh.org ↗</a></li>
-<li><a href="https://github.com/atomsforhumanity">GitHub ↗</a></li>
-<li><a href="${REPO_URL}">Source of this site ↗</a></li></ul></div>
-</div>
-<div class="footer-bottom"><span>© ${year} Atoms for Humanity</span>
-<span>Publications on The Stacks under their stated licence · SI data CC0 unless stated · code MIT</span></div>
-</div></footer>`;
-}
+const STAGING_BANNER = `<div class="staging-bar"><div class="wrap"><strong>Staging.</strong> For testing links before release: files here can change and are deleted after 30 days. Don't cite or link to this site from a released publication.</div></div>`;
 
 function layout(v: View, opts: { title: string; body: string; description?: string; path: string; image?: string | null; script?: string }): string {
-  const url = `${v.site}${opts.path}`;
-  const desc = opts.description ? esc(opts.description.slice(0, 300)) : "";
-  const staging = v.staging
-    ? `<div class="staging-bar"><div class="wrap"><strong>Staging.</strong> For testing links before release: files here can change and are deleted after 30 days. Don't cite or link to this site from a released publication.</div></div>`
-    : "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(opts.title)}</title>
-${desc ? `<meta name="description" content="${desc}">` : ""}
-${v.staging ? '<meta name="robots" content="noindex,nofollow">' : ""}
-<meta property="og:site_name" content="${SITE_NAME}">
-<meta property="og:type" content="website">
-<meta property="og:title" content="${esc(opts.title)}">
-${desc ? `<meta property="og:description" content="${desc}">` : ""}
-<meta property="og:url" content="${esc(url)}">
-${opts.image ? `<meta property="og:image" content="${esc(opts.image)}"><meta name="twitter:card" content="summary_large_image">` : ""}
-<link rel="preload" href="/_static/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/_static/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/_static/fonts.css">
-<link rel="alternate" type="application/atom+xml" title="${SITE_NAME}" href="/feed.xml">
-<link rel="icon" type="image/svg+xml" href="/_static/favicon.svg">
-<style>${CSS}${PAGE_CSS}</style>
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-${staging}
-${header()}
-<main id="main"><div class="wrap">
-${opts.body}
-</div></main>
-${footer(v)}
-${opts.script ? `<script>${opts.script}</script>` : ""}
-</body>
-</html>`;
+  return page(chrome(v), {
+    ...opts,
+    url: `${v.site}${opts.path}`,
+    noindex: v.staging,
+    banner: v.staging ? STAGING_BANNER : undefined,
+    css: PAGE_CSS,
+  });
 }
 
 const siHref = (r: Release) => `/${r.slug}/v${r.version}/`;
