@@ -83,6 +83,8 @@ color:var(--ink-2);font-size:.9rem;font-weight:500;text-decoration:none;backgrou
 .chip:hover{border-color:var(--blue);color:var(--heading)}
 .chip[aria-current=page]{background:var(--heading);border-color:var(--heading);color:var(--bg)}
 .chip .n{color:inherit;opacity:.7;font-variant-numeric:tabular-nums}
+.chip.none-yet{opacity:.5;border-style:dashed}
+.chip.none-yet[aria-current=page]{opacity:1}
 .search{font:inherit;font-size:.95rem;min-height:38px;width:min(100%,18rem);padding:.35rem .7rem;border:1px solid var(--border-strong);border-radius:3px;
 background:var(--bg-2);color:var(--ink)}
 
@@ -235,16 +237,15 @@ export function home(catalog: Catalog, v: View, type: string | null): string {
   const pubs = catalog.publications;
   const counts = new Map<string, number>();
   for (const p of pubs) counts.set(p.kind, (counts.get(p.kind) ?? 0) + 1);
-  const kinds = [...counts.keys()].sort((a, b) => {
-    const ia = KINDS.indexOf(a), ib = KINDS.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
-  });
+  // Every type The Stacks supports, so readers see what's possible, plus any other type a
+  // post carries; types with no posts yet are shown faded.
+  const kinds = [...KINDS, ...[...counts.keys()].filter((k) => !KINDS.includes(k)).sort()];
   const active = type ? kinds.find((k) => k.toLowerCase() === type.toLowerCase()) ?? null : null;
   const shown = active ? pubs.filter((p) => p.kind === active) : pubs;
   const featured = !active ? pubs[0] : undefined;
 
   const chip = (label: string, href: string, n: number, current: boolean, kind?: string) =>
-    `<a class="chip${kind ? ` ${kindClass(kind)}` : ""}" href="${href}"${current ? ' aria-current="page"' : ""}>${esc(label)} <span class="n">${n}</span></a>`;
+    `<a class="chip${kind ? ` ${kindClass(kind)}` : ""}${n === 0 ? " none-yet" : ""}" href="${href}"${current ? ' aria-current="page"' : ""}>${esc(label)} <span class="n">${n}</span></a>`;
   const chips = pubs.length
     ? `<nav class="chips" aria-label="Filter by type">${chip("All", "/", pubs.length, !active)}${kinds
         .map((k) => chip(k, `/?type=${encodeURIComponent(k.toLowerCase())}`, counts.get(k) ?? 0, active === k, k))
@@ -309,7 +310,7 @@ ${feature}
 <div class="controls"><div class="list-head"><h2>${active ? esc(`${active} publications`) : "All publications"}</h2><a href="${esc(v.env.STACKS_SITE)}/organizations/${esc(v.env.STACKS_ORG)}">Browse them on The Stacks ↗</a></div>
 <input id="q" class="search" type="search" placeholder="Search titles, topics, authors" aria-label="Search publications" hidden></div>
 <div style="margin-top:1rem">${chips}</div>
-${items ? `<ol class="pubs">${items}</ol>` : featured ? "" : `<p class="empty">No publications yet.</p>`}
+${items ? `<ol class="pubs">${items}</ol>` : featured ? "" : `<p class="empty">${active ? `No ${esc(active.toLowerCase())} publications yet.` : "No publications yet."}</p>`}
 <p id="none" class="empty" hidden>Nothing matches that search.</p>
 ${drafts}`;
   return layout(v, {

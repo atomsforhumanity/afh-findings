@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { resetCatalog } from "../../src/publications/index";
-import { forgetReleases } from "../../src/publications/catalog";
+import { forgetReleases, kindOf } from "../../src/publications/catalog";
 
 const LIVE = "https://publications.afh.org";
 const STAGING = "https://publications-staging.afh.org";
@@ -178,6 +178,26 @@ describe("home", () => {
     expect(body).not.toMatch(/<section class="featured"[^>]*data-text=/);
     expect(body.match(/<li class="[^"]*" data-text="/g)?.length).toBe(3);
     expect(body).toContain("[hidden]{display:none!important}");
+  });
+
+  it("offers a filter for every Stacks type, faded when there are none yet", async () => {
+    const body = await (await get(`${LIVE}/`)).text();
+    for (const kind of ["Idea", "Open question", "Observation", "Method", "Result", "Dataset", "Resource", "Informative failure", "Perspective"]) {
+      expect(body).toContain(`>${kind} <span class="n">`);
+    }
+    expect(body).toMatch(/class="chip k-resource none-yet" href="\/\?type=resource"/);
+    expect(body).not.toMatch(/class="chip k-method none-yet"/);
+    const resource = await (await get(`${LIVE}/?type=resource`)).text();
+    expect(resource).toContain("No resource publications yet.");
+  });
+
+  it("reads a post's type from its tag, either negative-data tag, or its slug", () => {
+    expect(kindOf(["Resource", "linus"], "x").kind).toBe("Resource");
+    expect(kindOf(["informative failure"], "x").kind).toBe("Informative failure");
+    expect(kindOf(["Negative data", "g-xTB"], "x")).toEqual({ kind: "Informative failure", topics: ["g-xTB"] });
+    expect(kindOf([], "open-question-why-tss-move").kind).toBe("Open question");
+    expect(kindOf([], "negative-data-foo").kind).toBe("Informative failure");
+    expect(kindOf(["linus"], "linus-electronic-structure-program").kind).toBe("Publication");
   });
 
   it("filters by type in the URL", async () => {
