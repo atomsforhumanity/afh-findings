@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from afh_publishing import TOOL, files
+from afh_publishing import files
 from afh_publishing.clock import now
 from afh_publishing.config import Config
 from afh_publishing.errors import PublishingError
@@ -94,21 +94,14 @@ def _plan(
 def _build(
     checked: checks.Checked, plan: Plan, cfg: Config, out: Path, finding_id: str, published: str
 ) -> bundle.Built:
-    assert checked.source is not None
-    return bundle.build(
-        checked.source,
-        checked.files,
+    return checks.build_version(
+        checked,
+        cfg,
         out,
         finding_id=finding_id,
         version=plan.version,
         published=published,
-        publisher=cfg.publisher,
         change=plan.change,
-        profiles=dict.fromkeys(checked.profiles, "passed"),
-        private_code=checked.private_code,
-        affiliation=cfg.affiliation,
-        site_url=cfg.site_url,
-        tool_version=TOOL,
     )
 
 
