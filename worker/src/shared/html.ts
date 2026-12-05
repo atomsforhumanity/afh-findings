@@ -162,68 +162,99 @@ font-size:.85rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.
 @media (max-width:720px){.site-footer .cols{grid-template-columns:1fr 1fr}.site-footer .cols>:first-child{grid-column:1/-1}}
 `;
 
-function header(current: string): string {
-  const nav = (href: string, label: string, cls = "") =>
-    `<a href="${href}"${cls ? ` class="${cls}"` : ""}${current === href ? ' aria-current="page"' : ""}>${label}</a>`;
-  return `<header class="site-header"><div class="wrap">
-<a class="brand" href="/" aria-label="AFH Findings home">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span><span class="section-name">Findings</span></a>
-<nav class="site-nav" aria-label="Site">
-${nav("/", "All findings")}
-${nav("/about", "About")}
-${nav("/feed.xml", "Feed", "wide")}
-<a href="https://www.afh.org" class="wide">afh.org ↗</a>
-</nav></div></header>`;
+export interface Link {
+  href: string;
+  label: string;
+  wide?: boolean; // hidden on narrow screens
 }
 
-function footer(): string {
-  const year = new Date().getUTCFullYear();
-  return `<footer class="site-footer"><div class="wrap">
-<div class="cols">
-<div><a class="brand" href="https://www.afh.org">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span></a>
-<p class="tagline">Results from our research, published as we find them.</p></div>
-<div><h2>Findings</h2><ul>
-<li><a href="/">All findings</a></li><li><a href="/about">About &amp; citing</a></li>
-<li><a href="/feed.xml">Atom feed</a></li><li><a href="/index.json">index.json</a> · <a href="/index.csv">csv</a></li>
-<li><a href="${REPO_URL}">Source ↗</a></li></ul></div>
-<div><h2>Atoms for Humanity</h2><ul>
-<li><a href="https://www.afh.org">afh.org ↗</a></li>
-<li><a href="https://github.com/atomsforhumanity">GitHub ↗</a></li></ul></div>
-</div>
-<div class="footer-bottom"><span>© ${year} Atoms for Humanity</span>
-<span>Text and figures CC-BY-4.0 · data CC0 unless a finding says otherwise · code MIT</span></div>
-</div></footer>`;
+/** What makes a page part of one site: its name, header links and footer. */
+export interface Chrome {
+  siteName: string; // "AFH Findings"
+  section: string; // shown beside the wordmark: "Findings"
+  nav: Link[];
+  tagline: string;
+  footerTitle: string;
+  footerLinks: Link[];
+  licence: string;
 }
 
-export function layout(opts: {
+export interface PageOptions {
   title: string;
   body: string;
-  head?: string;
   description?: string;
-  current?: string;
-}): string {
-  const description = opts.description ? `<meta name="description" content="${esc(opts.description)}">` : "";
+  current?: string; // the nav link to mark as the current page
+  url?: string; // absolute; adds Open Graph tags for sharing
+  image?: string | null;
+  noindex?: boolean;
+  banner?: string; // HTML shown above the header (e.g. staging)
+  css?: string; // the site's own CSS, after the shared CSS
+  head?: string;
+  script?: string;
+}
+
+const AFH_LINKS: Link[] = [
+  { href: "https://www.afh.org", label: "afh.org ↗" },
+  { href: "https://github.com/atomsforhumanity", label: "GitHub ↗" },
+  { href: REPO_URL, label: "Source of this site ↗" },
+];
+
+const linkList = (links: Link[]) => links.map((l) => `<li><a href="${esc(l.href)}">${esc(l.label)}</a></li>`).join("");
+
+/** A whole page in the AFH look: head, site header, main content and footer. */
+export function page(chrome: Chrome, opts: PageOptions): string {
+  const desc = opts.description ? esc(opts.description.slice(0, 300)) : "";
+  const nav = chrome.nav
+    .map((l) => `<a href="${esc(l.href)}"${l.wide ? ' class="wide"' : ""}${opts.current === l.href ? ' aria-current="page"' : ""}>${esc(l.label)}</a>`)
+    .join("\n");
+  const og = opts.url
+    ? `<meta property="og:site_name" content="${esc(chrome.siteName)}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${esc(opts.title)}">
+${desc ? `<meta property="og:description" content="${desc}">` : ""}
+<meta property="og:url" content="${esc(opts.url)}">
+${opts.image ? `<meta property="og:image" content="${esc(opts.image)}"><meta name="twitter:card" content="summary_large_image">` : ""}`
+    : "";
+  const year = new Date().getUTCFullYear();
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(opts.title)}</title>
-${description}
+${desc ? `<meta name="description" content="${desc}">` : ""}
+${opts.noindex ? '<meta name="robots" content="noindex,nofollow">' : ""}
+${og}
 <link rel="preload" href="/_static/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/_static/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/_static/fonts.css">
-<link rel="alternate" type="application/atom+xml" title="AFH Findings" href="/feed.xml">
+<link rel="alternate" type="application/atom+xml" title="${esc(chrome.siteName)}" href="/feed.xml">
 <link rel="icon" type="image/svg+xml" href="/_static/favicon.svg">
-<style>${CSS}</style>
+<style>${CSS}${opts.css ?? ""}</style>
 ${opts.head ?? ""}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-${header(opts.current ?? "")}
+${opts.banner ?? ""}
+<header class="site-header"><div class="wrap">
+<a class="brand" href="/" aria-label="${esc(chrome.siteName)} home">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span><span class="section-name">${esc(chrome.section)}</span></a>
+<nav class="site-nav" aria-label="Site">
+${nav}
+</nav></div></header>
 <main id="main"><div class="wrap">
 ${opts.body}
 </div></main>
-${footer()}
+<footer class="site-footer"><div class="wrap">
+<div class="cols">
+<div><a class="brand" href="https://www.afh.org">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span></a>
+<p class="tagline">${esc(chrome.tagline)}</p></div>
+<div><h2>${esc(chrome.footerTitle)}</h2><ul>${linkList(chrome.footerLinks)}</ul></div>
+<div><h2>Atoms for Humanity</h2><ul>${linkList(AFH_LINKS)}</ul></div>
+</div>
+<div class="footer-bottom"><span>© ${year} Atoms for Humanity</span>
+<span>${esc(chrome.licence)}</span></div>
+</div></footer>
+${opts.script ? `<script>${opts.script}</script>` : ""}
 </body>
 </html>`;
 }

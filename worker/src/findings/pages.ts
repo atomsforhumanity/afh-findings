@@ -2,10 +2,33 @@
 // folder listings, the withdrawn notice and 404. Styled to match afh.org (see html.ts).
 
 import { encodePath } from "../shared/http";
-import { REPO_URL, authorList, day, esc, formatBytes, layout, safeHref } from "../shared/html";
+import { REPO_URL, authorList, day, esc, formatBytes, page, safeHref, type Chrome, type PageOptions } from "../shared/html";
 import type { FindingEntry, Index, Manifest } from "./types";
 
 const SITE_NAME = "AFH Findings";
+
+const CHROME: Chrome = {
+  siteName: SITE_NAME,
+  section: "Findings",
+  nav: [
+    { href: "/", label: "All findings" },
+    { href: "/about", label: "About" },
+    { href: "/feed.xml", label: "Feed", wide: true },
+    { href: "https://www.afh.org", label: "afh.org ↗", wide: true },
+  ],
+  tagline: "Results from our research, published as we find them.",
+  footerTitle: "Findings",
+  footerLinks: [
+    { href: "/", label: "All findings" },
+    { href: "/about", label: "About & citing" },
+    { href: "/feed.xml", label: "Atom feed" },
+    { href: "/index.json", label: "index.json" },
+    { href: "/index.csv", label: "index.csv" },
+  ],
+  licence: "Text and figures CC-BY-4.0 · data CC0 unless a finding says otherwise · code MIT",
+};
+
+const layout = (opts: PageOptions) => page(CHROME, opts);
 const KIND_LABEL: Record<string, string> = {
   result: "Result",
   method: "Method",

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import bucket from "./fixtures/bucket.json";
-import worker, { resetCaches } from "../src/findings/index";
+import bucket from "../fixtures/bucket.json";
+import worker, { resetCaches } from "../../src/findings/index";
 
 const SITE = "https://findings.afh.org";
 const testEnv = { ...env, SITE_URL: SITE, FEEDBACK_URL: "mailto:findings@example.org" };

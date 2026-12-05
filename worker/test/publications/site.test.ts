@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import worker, { resetCatalog } from "../src/publications/index";
-import { forgetReleases } from "../src/publications/catalog";
+import worker, { resetCatalog } from "../../src/publications/index";
+import { forgetReleases } from "../../src/publications/catalog";
 
 const LIVE = "https://publications.afh.org";
 const STAGING = "https://publications-staging.afh.org";
