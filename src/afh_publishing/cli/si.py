@@ -9,6 +9,7 @@ from pathlib import Path
 
 from afh_publishing import si
 from afh_publishing.cli.common import confirm, load_config, print_issues
+from afh_publishing.errors import PublishingError
 from afh_publishing.files import format_bytes
 
 
@@ -29,7 +30,7 @@ def cmd_si_push(args: argparse.Namespace) -> int:
             feature=args.feature,
             also_for=args.also_for,
         )
-    except si.SIError as exc:
+    except PublishingError as exc:
         print_issues(exc.issues)
         print(f"Not pushed: {exc}", file=sys.stderr)
         return 1
@@ -58,7 +59,7 @@ def cmd_si_push(args: argparse.Namespace) -> int:
             progress=print if args.verbose or len(p.files) > 1000 else lambda _m: None,
             workers=args.workers,
         )
-    except si.SIError as exc:
+    except PublishingError as exc:
         print(f"Not released: {exc}", file=sys.stderr)
         return 1
     where = p.url if cfg.store == "r2" else f"{store.describe()} (not on the site)"
@@ -133,7 +134,7 @@ def cmd_si_promote(args: argparse.Namespace) -> int:
             progress=print,
             workers=args.workers,
         )
-    except si.SIError as exc:
+    except PublishingError as exc:
         print(f"Not released: {exc}", file=sys.stderr)
         return 1
     where = (

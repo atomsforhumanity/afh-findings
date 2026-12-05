@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from afh_publishing import __version__
+from afh_publishing import TOOL
 from afh_publishing.cli import findings, si
 
 
@@ -22,7 +22,7 @@ def parser() -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--version", action="version", version=f"afh-publishing {__version__}")
+    p.add_argument("--version", action="version", version=TOOL)
     p.add_argument("--config", help="settings file (default ~/.config/afh-publishing/config.toml)")
     p.add_argument("--store", help="'r2' (default) or 'file:/path' to publish into a local folder")
     sub = p.add_subparsers(dest="command", metavar="{finding,si}", required=True)

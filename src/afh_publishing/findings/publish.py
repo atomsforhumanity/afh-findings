@@ -19,20 +19,16 @@ from typing import Any
 
 import yaml
 
-from afh_publishing import __version__, files
+from afh_publishing import TOOL, files
+from afh_publishing.clock import now
 from afh_publishing.config import Config
+from afh_publishing.errors import PublishingError
 from afh_publishing.findings import bundle, checks, registry
 from afh_publishing.issues import Issue, warning
 from afh_publishing.store import PreconditionFailed, Store
 
 CHANGE_TYPES = ("corrected", "expanded", "strengthened", "weakened", "revised")
 MAX_CLAIM_ATTEMPTS = 25
-
-
-class PublishError(Exception):
-    def __init__(self, message: str, issues: list[Issue] | None = None) -> None:
-        super().__init__(message)
-        self.issues = issues or []
 
 
 @dataclass
@@ -67,18 +63,18 @@ def _plan(
     if revise:
         f = index["findings"].get(revise)
         if f is None:
-            raise PublishError(
+            raise PublishingError(
                 f"{revise} is not published; leave out --revise to publish a new finding"
             )
         if f["state"] == "withdrawn":
-            raise PublishError(f"{revise} was withdrawn; publish a new finding instead")
+            raise PublishingError(f"{revise} was withdrawn; publish a new finding instead")
         change = change or core.get("change")
         if not change:
-            raise PublishError(
+            raise PublishingError(
                 "a revision needs --change TYPE --summary TEXT (or a `change:` block)"
             )
         if change["type"] not in CHANGE_TYPES:
-            raise PublishError(f"--change must be one of {', '.join(CHANGE_TYPES)}")
+            raise PublishingError(f"--change must be one of {', '.join(CHANGE_TYPES)}")
         finding_id, version = revise, int(f["latest"]) + 1
     else:
         if change or core.get("change"):
@@ -89,11 +85,11 @@ def _plan(
         ref_id, ref_v = ref.split("/v")
         target = index["findings"].get(ref_id)
         if target is None or int(ref_v) not in {v["version"] for v in target["versions"]}:
-            raise PublishError(f"builds_on {ref}: no such published version")
+            raise PublishingError(f"builds_on {ref}: no such published version")
     sup = core.get("supersedes")
     if sup and (sup not in index["findings"] or sup == finding_id):
-        raise PublishError(f"supersedes {sup}: no such other finding")
-    return Plan(finding_id, version, change, published_at or registry.now()), notes
+        raise PublishingError(f"supersedes {sup}: no such other finding")
+    return Plan(finding_id, version, change, published_at or now()), notes
 
 
 def _build(
@@ -113,7 +109,7 @@ def _build(
         private_code=checked.private_code,
         affiliation=cfg.affiliation,
         site_url=cfg.site_url,
-        tool_version=f"afh-publishing {__version__}",
+        tool_version=TOOL,
     )
 
 
@@ -162,12 +158,12 @@ def publish(
         skip_profiles=skip_profiles,
     )
     if not checked.ok or checked.source is None:
-        raise PublishError("the bundle doesn't meet the standard yet", checked.issues)
+        raise PublishingError("the bundle doesn't meet the standard yet", checked.issues)
     index, _etag = registry.load(store)
     plan, notes = _plan(checked, index, revise, change, published_at)
     checked.issues.extend(notes)
 
-    with tempfile.TemporaryDirectory(prefix="afh-findings-publish-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="afh-publishing-publish-") as tmp:
         out = Path(tmp) / "version"
         finding_id = plan.finding_id
         built = _build(checked, plan, cfg, out, finding_id, plan.published)
@@ -176,9 +172,11 @@ def publish(
             log(f"running check: {command}")
             ok, output = checks.run_check_command(built.root, command)
             if not ok:
-                raise PublishError(f"`{command}` failed from a fresh copy of the bundle:\n{output}")
+                raise PublishingError(
+                    f"`{command}` failed from a fresh copy of the bundle:\n{output}"
+                )
         if not confirm(summary(built, checked, store, cfg)):
-            raise PublishError("not published")
+            raise PublishingError("not published")
 
         resumed = False
         for _attempt in range(MAX_CLAIM_ATTEMPTS):
@@ -206,13 +204,13 @@ def publish(
                         log(f"resuming the interrupted publish of {finding_id} v{plan.version}")
                         break
                 if revise:
-                    raise PublishError(
+                    raise PublishingError(
                         f"{finding_id} v{plan.version} was published by someone else meanwhile; check it, then rerun"
                     ) from None
                 finding_id = registry.bump(finding_id)
                 built = _build(checked, plan, cfg, out, finding_id, plan.published)
         else:
-            raise PublishError("could not claim a finding number; try again")
+            raise PublishingError("could not claim a finding number; try again")
 
         uploaded = skipped = 0
         prefix = f"{finding_id}/v{plan.version}/"
@@ -225,7 +223,7 @@ def publish(
                 if info.metadata.get("sha256") == entry.sha256:
                     skipped += 1
                     continue
-                raise PublishError(
+                raise PublishingError(
                     f"{key} already exists with different content; nothing was overwritten"
                 )
             store.put_file(
@@ -268,19 +266,19 @@ def set_status(
     index, _ = registry.load(store)
     f = index["findings"].get(finding_id)
     if f is None:
-        raise PublishError(f"{finding_id} is not published")
+        raise PublishingError(f"{finding_id} is not published")
     if kind in ("retract", "withdraw") and not reason:
-        raise PublishError(f"{kind} needs --reason; readers see it")
+        raise PublishingError(f"{kind} needs --reason; readers see it")
     if kind == "supersede":
         if (
             not superseded_by
             or superseded_by not in index["findings"]
             or superseded_by == finding_id
         ):
-            raise PublishError("supersede needs --by with another published finding")
+            raise PublishingError("supersede needs --by with another published finding")
     if kind == "link" and doi is None and stacks_url is None:
-        raise PublishError("link needs --doi and/or --stacks-url")
-    event: dict[str, Any] = {"id": finding_id, "type": kind, "at": at or registry.now(), "by": by}
+        raise PublishingError("link needs --doi and/or --stacks-url")
+    event: dict[str, Any] = {"id": finding_id, "type": kind, "at": at or now(), "by": by}
     if reason:
         event["reason"] = reason
     if superseded_by:
@@ -369,25 +367,25 @@ def pull(
     index, _ = registry.load(store)
     f = index["findings"].get(finding_id)
     if f is None:
-        raise PublishError(f"{finding_id} is not published")
+        raise PublishingError(f"{finding_id} is not published")
     if f["state"] == "withdrawn":
-        raise PublishError(f"{finding_id} was withdrawn")
+        raise PublishingError(f"{finding_id} was withdrawn")
     v = version or int(f["latest"])
     if v not in {x["version"] for x in f["versions"]}:
-        raise PublishError(f"{finding_id} has no version {v}")
+        raise PublishingError(f"{finding_id} has no version {v}")
     if dest.exists() and any(dest.iterdir()):
-        raise PublishError(f"{dest} exists and is not empty")
+        raise PublishingError(f"{dest} exists and is not empty")
     prefix = f"{finding_id}/v{v}/"
     got = store.get(prefix + "finding.json")
     if got is None:
-        raise PublishError(f"{prefix}finding.json is missing")
+        raise PublishingError(f"{prefix}finding.json is missing")
     m = json.loads(got[0])
     for entry in m["files"]:
         if entry["path"] == "LICENSE.md":  # written again at publish
             continue
         obj = store.get(prefix + entry["path"])
         if obj is None:
-            raise PublishError(f"{prefix}{entry['path']} is missing")
+            raise PublishingError(f"{prefix}{entry['path']} is missing")
         target = dest / entry["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         data = obj[0]

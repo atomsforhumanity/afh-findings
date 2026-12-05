@@ -34,10 +34,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from afh_publishing import __version__, privacy
+from afh_publishing import TOOL, privacy
+from afh_publishing.clock import now
 from afh_publishing.config import Config
+from afh_publishing.errors import PublishingError
 from afh_publishing.files import FileEntry, format_bytes
-from afh_publishing.findings.registry import now
 from afh_publishing.issues import Issue, error, warning
 from afh_publishing.store import PreconditionFailed, Store, open_bucket
 
@@ -50,12 +51,6 @@ HASH_LIMIT = 512 * 1024**2  # `verify` hashes files up to this size; bigger ones
 SCHEMA = "afh-publications-release/1"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKIPPED_NAMES = {"__pycache__", "Thumbs.db", "desktop.ini"}
-
-
-class SIError(Exception):
-    def __init__(self, message: str, issues: list[Issue] | None = None) -> None:
-        super().__init__(message)
-        self.issues = issues or []
 
 
 @dataclass(frozen=True)
@@ -134,7 +129,7 @@ class Plan:
 def collect(folder: Path) -> tuple[list[str], list[str], list[Issue]]:
     """The files to publish (sorted, relative POSIX paths), the ones skipped, and problems."""
     if not folder.is_dir():
-        raise SIError(f"{folder} is not a folder")
+        raise PublishingError(f"{folder} is not a folder")
     files: list[str] = []
     skipped: list[str] = []
     issues: list[Issue] = []
@@ -168,12 +163,14 @@ def collect(folder: Path) -> tuple[list[str], list[str], list[Issue]]:
 
 def check_slug_version(slug: str, version: int) -> None:
     if not SLUG_RE.match(slug):
-        raise SIError(
+        raise PublishingError(
             f"{slug!r} is not a Stacks slug: use the publication's slug from its address, "
             "lowercase letters, digits and single hyphens (e.g. result-claisen-chair-boat)"
         )
     if version < 1:
-        raise SIError("versions start at 1, matching the publication's version on The Stacks")
+        raise PublishingError(
+            "versions start at 1, matching the publication's version on The Stacks"
+        )
 
 
 def _scan_batch(args: tuple[Path, list[str], list[str], list[str]]) -> list[Issue]:
@@ -217,11 +214,13 @@ def parse_covers(values: list[str], slug: str, files: list[str]) -> list[dict[st
     for value in values:
         other, _, page = value.partition("=")
         if not SLUG_RE.match(other):
-            raise SIError(f"--also-for {value}: {other!r} is not a Stacks slug")
+            raise PublishingError(f"--also-for {value}: {other!r} is not a Stacks slug")
         if other == slug:
-            raise SIError(f"--also-for {value}: that's the slug being released")
+            raise PublishingError(f"--also-for {value}: that's the slug being released")
         if page and page.split("#", 1)[0] not in files:
-            raise SIError(f"--also-for {value}: no page {page.split('#', 1)[0]} in the folder")
+            raise PublishingError(
+                f"--also-for {value}: no page {page.split('#', 1)[0]} in the folder"
+            )
         pages = out.setdefault(other, [])
         if page and page not in pages:
             pages.append(page)
@@ -245,11 +244,11 @@ def plan(
     files, skipped, issues = collect(folder)
     issues += _scan(folder, files, cfg.internal_hosts, allow or [])
     if any(i.level == "error" for i in issues):
-        raise SIError("fix these first", issues)
+        raise PublishingError("fix these first", issues)
     if feature is not None and feature not in files:
-        raise SIError(f"--feature {feature}: no such file in {folder}")
+        raise PublishingError(f"--feature {feature}: no such file in {folder}")
     if feature is not None and not feature.lower().endswith((".html", ".htm")):
-        raise SIError(f"--feature {feature}: the featured file must be an HTML page")
+        raise PublishingError(f"--feature {feature}: the featured file must be an HTML page")
     covers = parse_covers(also_for or [], slug, files)
 
     with ThreadPoolExecutor(max_workers=16) as pool:
@@ -264,12 +263,12 @@ def plan(
     released = f"{prefix}{RELEASE}" in existing
     if released:
         if s.live:
-            raise SIError(
+            raise PublishingError(
                 f"{slug} v{version} is released and can't change. Push the corrected files as "
                 f"v{version + 1} with the publication's next Stacks version."
             )
         if not replace:
-            raise SIError(
+            raise PublishingError(
                 f"{slug} v{version} is already on staging: pass --replace to overwrite it"
             )
         result.replace_existing = True
@@ -296,7 +295,7 @@ def _release_doc(
         "site": site_name,
         "released": now(),
         "publisher": publisher,
-        "tool": f"afh-publishing {__version__}",
+        "tool": TOOL,
         "entry": "index.html" if any(f["path"] == "index.html" for f in files) else None,
         "feature": feature,
         "file_count": len(files),
@@ -327,7 +326,7 @@ def _seal(store: Store, prefix: str, doc: dict[str, Any], files: list[dict[str, 
             f"{prefix}{RELEASE}", data, "application/json; charset=utf-8", if_none_match=True
         )
     except PreconditionFailed as exc:
-        raise SIError(
+        raise PublishingError(
             f"someone else released {doc['slug']} v{doc['version']} while this ran; nothing of "
             "theirs was changed, but check the version before linking it"
         ) from exc
@@ -359,7 +358,7 @@ def push(
     """Upload the plan's files in parallel, then seal the version with its _release.json."""
     release_key = f"{p.prefix}{RELEASE}"
     if p.site.live and store.head(release_key) is not None:
-        raise SIError(
+        raise PublishingError(
             f"{p.slug} v{p.version} was released while you were reviewing; nothing uploaded"
         )
     if p.replace_existing:
@@ -395,7 +394,7 @@ def release_files(store: Store, prefix: str, doc: dict[str, Any]) -> list[dict[s
         return list(doc["files"])
     got = store.get(f"{prefix}{doc.get('files_list', FILES_LIST)}")
     if got is None:
-        raise SIError(f"{prefix}: the file list {doc.get('files_list')} is missing")
+        raise PublishingError(f"{prefix}: the file list {doc.get('files_list')} is missing")
     return [json.loads(line) for line in gzip.decompress(got[0]).decode().splitlines() if line]
 
 
@@ -415,10 +414,10 @@ def promote(
     live = open_site(cfg, live_site)
     prefix = f"{slug}/v{version}/"
     if live.head(f"{prefix}{RELEASE}") is not None:
-        raise SIError(f"{slug} v{version} is already released on the live site")
+        raise PublishingError(f"{slug} v{version} is already released on the live site")
     got = staging.get(f"{prefix}{RELEASE}")
     if got is None:
-        raise SIError(f"{slug} v{version} isn't released on staging: push it there first")
+        raise PublishingError(f"{slug} v{version} isn't released on staging: push it there first")
     src = json.loads(got[0])
     files = release_files(staging, prefix, src)
     wanted = {f"{prefix}{f['path']}" for f in files}
