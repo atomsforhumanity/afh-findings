@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -41,20 +42,39 @@ def run(store: str, *argv: str) -> int:
 
 
 def stores(cfg: Config) -> tuple[FileStore, FileStore]:
-    live = si.open_site(cfg, si.site(cfg, staging=False))
-    staging = si.open_site(cfg, si.site(cfg, staging=True))
+    live, staging = si.target(cfg, staging=False).store, si.target(cfg, staging=True).store
     assert isinstance(live, FileStore) and isinstance(staging, FileStore)
     return live, staging
+
+
+def plan(
+    cfg: Config,
+    folder: Path,
+    *,
+    version: int = 1,
+    slug: str = SLUG,
+    staging: bool = False,
+    **options: Any,
+) -> si.Plan:
+    opts = {k: tuple(v) if isinstance(v, list) else v for k, v in options.items()}
+    return si.plan(
+        folder,
+        slug,
+        version,
+        si.target(cfg, staging),
+        internal_hosts=cfg.internal_hosts,
+        options=si.PushOptions(**opts),
+    )
 
 
 def test_push_releases_once_with_types_and_checksums(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
     live, _ = stores(cfg)
     with pytest.raises(PublishingError, match="no such file"):
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="nope.html")
+        plan(cfg, folder, feature="nope.html")
     with pytest.raises(PublishingError, match="must be an HTML page"):
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="refs.bib")
-    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), feature="figure-tour.html")
+        plan(cfg, folder, feature="refs.bib")
+    p = plan(cfg, folder, feature="figure-tour.html")
     assert [f.path for f in p.files] == [
         "data/barriers.csv",
         "figure-tour.html",
@@ -62,24 +82,24 @@ def test_push_releases_once_with_types_and_checksums(tmp_path: Path, cfg: Config
         "refs.bib",
     ]
     assert p.skipped == [".DS_Store"]
-    release = si.push(p, live, publisher=cfg.publisher)
+    release = si.push(p, publisher=cfg.publisher)
     assert release["entry"] == "index.html"
     assert release["feature"] == "figure-tour.html"
     titles = {f["path"]: f.get("title") for f in release["files"]}  # type: ignore[union-attr]
     assert titles["figure-tour.html"] == "Tour of the chair & boat TSs"
     assert titles["data/barriers.csv"] is None
-    assert live.content_type(f"{SLUG}/v1/figure-tour.html") == "text/html; charset=utf-8"
-    assert live.content_type(f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
-    assert live.content_type(f"{SLUG}/v1/refs.bib") == "text/x-bibtex; charset=utf-8"
-    assert si.verify(live, SLUG, 1) == []
+    assert live.head(f"{SLUG}/v1/figure-tour.html").content_type == "text/html; charset=utf-8"
+    assert live.head(f"{SLUG}/v1/data/barriers.csv").content_type == "text/csv; charset=utf-8"
+    assert live.head(f"{SLUG}/v1/refs.bib").content_type == "text/x-bibtex; charset=utf-8"
+    assert si.verify(live, SLUG, 1).problems == []
     rels = si.releases(live)
     assert [(r["slug"], r["version"], r["site"]) for r in rels] == [(SLUG, 1, "live")]
 
     # A released live version can't change, even with --replace.
     with pytest.raises(PublishingError, match="released and can't change"):
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), replace=True)
+        plan(cfg, folder, replace=True)
     # The next version is fine.
-    si.push(si.plan(folder, SLUG, 2, cfg, live, si.site(cfg, False)), live, publisher=None)
+    si.push(plan(cfg, folder, version=2), publisher=None)
     assert [r["version"] for r in si.releases(live, SLUG)] == [1, 2]
 
 
@@ -90,29 +110,28 @@ def test_interrupted_push_is_invisible_and_can_finish(tmp_path: Path, cfg: Confi
     live.put_bytes(f"{SLUG}/v1/index.html", b"old", "text/html; charset=utf-8")
     live.put_bytes(f"{SLUG}/v1/stray.txt", b"stray", "text/plain; charset=utf-8")
     assert si.releases(live) == []
-    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    p = plan(cfg, folder)
     assert "interrupted" in p.describe()
-    si.push(p, live, publisher=None)
+    si.push(p, publisher=None)
     assert live.get(f"{SLUG}/v1/stray.txt") is None
-    assert si.verify(live, SLUG, 1) == []
+    assert si.verify(live, SLUG, 1).problems == []
 
 
 def test_staging_replaces_only_with_replace(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
     _, staging = stores(cfg)
-    st = si.site(cfg, True)
-    si.push(si.plan(folder, SLUG, 1, cfg, staging, st), staging, publisher=None)
+    si.push(plan(cfg, folder, staging=True), publisher=None)
     with pytest.raises(PublishingError, match="--replace"):
-        si.plan(folder, SLUG, 1, cfg, staging, st)
+        plan(cfg, folder, staging=True)
     (folder / "figure-tour.html").write_text("<!doctype html><meta charset=utf-8>new")
     (folder / "refs.bib").unlink()
-    p = si.plan(folder, SLUG, 1, cfg, staging, st, replace=True)
+    p = plan(cfg, folder, staging=True, replace=True)
     assert p.replace_existing
-    si.push(p, staging, publisher=None)
+    si.push(p, publisher=None)
     got = staging.get(f"{SLUG}/v1/figure-tour.html")
     assert got is not None and got[0].endswith(b"new")
     assert staging.get(f"{SLUG}/v1/refs.bib") is None
-    assert si.verify(staging, SLUG, 1) == []
+    assert si.verify(staging, SLUG, 1).problems == []
 
 
 @pytest.mark.parametrize(
@@ -130,10 +149,10 @@ def test_privacy_scan_blocks_machine_details(tmp_path: Path, cfg: Config, leak: 
     folder = make_si(tmp_path / "si", figure=f'<script>var env={{"path":"{leak}"}}</script>')
     live, _ = stores(cfg)
     with pytest.raises(PublishingError) as exc:
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+        plan(cfg, folder)
     assert any(i.level == "error" for i in exc.value.issues)
     # --allow lets a reviewed string through.
-    si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False), allow=[leak])
+    plan(cfg, folder, allow=[leak])
 
 
 def test_scan_leaves_urls_alone(tmp_path: Path, cfg: Config) -> None:
@@ -142,14 +161,14 @@ def test_scan_leaves_urls_alone(tmp_path: Path, cfg: Config) -> None:
         figure='<a href="https://example.org/srv/data/mnt/x">ok</a> <a href="data/x.csv">x</a>',
     )
     live, _ = stores(cfg)
-    si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    plan(cfg, folder)
 
 
 @pytest.mark.parametrize("slug", ["Result-X", "result_x", "-x", "x--y", "../x", ""])
 def test_bad_slugs(tmp_path: Path, cfg: Config, slug: str) -> None:
     live, _ = stores(cfg)
     with pytest.raises(PublishingError, match="slug"):
-        si.plan(make_si(tmp_path / "si"), slug, 1, cfg, live, si.site(cfg, False))
+        plan(cfg, make_si(tmp_path / "si"), slug=slug)
 
 
 def test_reserved_and_awkward_names(tmp_path: Path, cfg: Config) -> None:
@@ -158,7 +177,7 @@ def test_reserved_and_awkward_names(tmp_path: Path, cfg: Config) -> None:
     (folder / "what?.html").write_text("x")
     live, _ = stores(cfg)
     with pytest.raises(PublishingError) as exc:
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+        plan(cfg, folder)
     where = {i.path for i in exc.value.issues}
     assert {"_release.json", "what?.html"} <= where
 
@@ -168,7 +187,7 @@ def test_cli_dry_run_then_staging_then_live(
 ) -> None:
     folder = make_si(tmp_path / "si")
     store = cfg.store
-    args = ["si", "push", str(folder), "--slug", SLUG, "--version", "1"]
+    args = ["si", "push", str(folder), "--slug", SLUG, "--version", "1", "--publisher", "Ada"]
     assert run(store, *args, "--dry-run") == 0
     out = capsys.readouterr().out
     assert "Dry run: nothing uploaded." in out and "text/csv; charset=utf-8" in out
@@ -205,10 +224,10 @@ def test_credentials_but_not_base64(tmp_path: Path, cfg: Config, text: str, bloc
     live, _ = stores(cfg)
     if blocked:
         with pytest.raises(PublishingError) as exc:
-            si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+            plan(cfg, folder)
         assert any("credential" in i.message for i in exc.value.issues)
     else:
-        si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+        plan(cfg, folder)
 
 
 def test_large_release_lists_files_separately(
@@ -222,22 +241,22 @@ def test_large_release_lists_files_separately(
     (folder / "s").mkdir()
     (folder / "s" / "claisen.html").write_text("<title>W8 Claisen · SI</title>")
     live, _ = stores(cfg)
-    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
-    doc = si.push(p, live, publisher=None, workers=8)
+    p = plan(cfg, folder)
+    doc = si.push(p, publisher=None, workers=8)
     assert "files" not in doc and doc["files_list"] == si.FILES_LIST
     assert doc["file_count"] == len(p.files) == 65  # 4 from make_si, 60 reactions, 1 in s/
     assert [x["path"] for x in doc["pages"]] == ["index.html", "figure-tour.html", "s/claisen.html"]
     listed = si.release_files(live, f"{SLUG}/v1/", doc)
     assert {f["path"] for f in listed} == {f.path for f in p.files}
-    assert si.verify(live, SLUG, 1) == []
-    assert si.verify(live, SLUG, 1, full=True) == []
+    assert si.verify(live, SLUG, 1).problems == []
+    assert si.verify(live, SLUG, 1, full=True).problems == []
     # A file changed behind the tool's back is caught by size, and by hash with --full.
     key = f"{SLUG}/v1/reactions/r3.html"
     live.put_bytes(key, b"<title>Reaction 3</title>!", "text/html; charset=utf-8")
-    assert si.verify(live, SLUG, 1) == ["size differs: reactions/r3.html"]
+    assert si.verify(live, SLUG, 1).problems == ["size differs: reactions/r3.html"]
     live.put_bytes(key, b"<title>Reaction 9</title>", "text/html; charset=utf-8")
-    assert si.verify(live, SLUG, 1) == []
-    assert si.verify(live, SLUG, 1, full=True) == ["checksum differs: reactions/r3.html"]
+    assert si.verify(live, SLUG, 1).problems == []
+    assert si.verify(live, SLUG, 1, full=True).problems == ["checksum differs: reactions/r3.html"]
     assert [(r["slug"], r["version"]) for r in si.releases(live)] == [(SLUG, 1)]
 
 
@@ -247,29 +266,28 @@ def test_verify_says_what_it_checked(
     monkeypatch.setattr(si, "INLINE_FILES_MAX", 2)
     folder = make_si(tmp_path / "si")
     live, _ = stores(cfg)
-    si.push(si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False)), live, publisher=None)
+    si.push(plan(cfg, folder), publisher=None)
     assert run(cfg.store, "si", "verify", SLUG, "1") == 0
     assert "all 4 files are there with their recorded sizes" in capsys.readouterr().out
     assert run(cfg.store, "si", "verify", SLUG, "1", "--full") == 0
-    assert "every file matches its checksum" in capsys.readouterr().out
+    assert "all 4 files match their checksums" in capsys.readouterr().out
 
 
 def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
     live, _ = stores(cfg)
-    s = si.site(cfg, False)
     also = [
         "result-dft-transfer=figure-tour.html#panel-b",
         "result-dft-transfer=data/barriers.csv",
         "observation-endpoints",
     ]
-    p = si.plan(folder, SLUG, 1, cfg, live, s, also_for=also)
+    p = plan(cfg, folder, also_for=also)
     assert p.covers == [
         {"slug": "result-dft-transfer", "pages": ["figure-tour.html#panel-b", "data/barriers.csv"]},
         {"slug": "observation-endpoints", "pages": []},
     ]
     assert "also the SI of result-dft-transfer" in p.describe()
-    doc = si.push(p, live, publisher=None)
+    doc = si.push(p, publisher=None)
     assert doc["covers"] == p.covers
     for bad, why in [
         ("Not_A_Slug=index.html", "not a Stacks slug"),
@@ -277,7 +295,7 @@ def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Con
         ("result-dft-transfer=missing.html", "no page missing.html"),
     ]:
         with pytest.raises(PublishingError, match=why):
-            si.plan(folder, SLUG, 2, cfg, live, s, also_for=[bad])
+            plan(cfg, folder, version=2, also_for=[bad])
 
 
 def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: Config) -> None:
@@ -285,17 +303,14 @@ def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: C
     live, staging = stores(cfg)
     with pytest.raises(PublishingError, match="isn't released on staging"):
         si.promote(cfg, SLUG, 1, publisher="Ada")
-    p = si.plan(
-        folder,
-        SLUG,
-        1,
+    p = plan(
         cfg,
-        staging,
-        si.site(cfg, True),
+        folder,
+        staging=True,
         feature="figure-tour.html",
         also_for=["result-dft-transfer=index.html"],
     )
-    si.push(p, staging, publisher="Jan")
+    si.push(p, publisher="Jan")
     # Something stale in the live prefix (an interrupted earlier promote) is cleared.
     live.put_bytes(f"{SLUG}/v1/stray.txt", b"x", "text/plain; charset=utf-8")
     doc = si.promote(cfg, SLUG, 1, publisher="Ada")
@@ -304,9 +319,62 @@ def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: C
     assert doc["feature"] == "figure-tour.html"
     assert doc["covers"] == [{"slug": "result-dft-transfer", "pages": ["index.html"]}]
     assert live.get(f"{SLUG}/v1/stray.txt") is None
-    assert live.content_type(f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
-    assert si.verify(live, SLUG, 1) == []
+    assert live.head(f"{SLUG}/v1/data/barriers.csv").content_type == "text/csv; charset=utf-8"
+    assert si.verify(live, SLUG, 1).problems == []
     with pytest.raises(PublishingError, match="already released on the live site"):
         si.promote(cfg, SLUG, 1, publisher="Ada")
     store = cfg.store
     assert run(store, "si", "promote", SLUG, "1", "--yes") == 1  # refused: already live
+
+
+def test_live_push_claims_the_version_first(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+    prefix = f"{SLUG}/v1/"
+    # Another run holds the version (or stopped part way).
+    si._claim(live, prefix, "Jan", resume=False)
+    with pytest.raises(PublishingError, match="--resume"):
+        si.push(plan(cfg, folder), publisher="Ada")
+    assert live.get(prefix + si.RELEASE) is None
+    # Taking it over finishes the release and drops the claim.
+    si.push(plan(cfg, folder), publisher="Ada", resume=True)
+    assert live.get(prefix + si.RELEASE) is not None
+    assert live.get(prefix + si.CLAIM) is None
+    assert si.verify(live, SLUG, 1).problems == []
+
+
+def test_a_run_whose_claim_was_taken_over_seals_nothing(tmp_path: Path, cfg: Config) -> None:
+    live, _ = stores(cfg)
+    prefix = f"{SLUG}/v1/"
+    mine = si._claim(live, prefix, "Ada", resume=False)
+    si._claim(live, prefix, "Jan", resume=True)  # someone else takes over meanwhile
+    doc = {"slug": SLUG, "version": 1}
+    with pytest.raises(PublishingError, match="took .* over"):
+        si._seal(live, prefix, doc, [], mine)
+    assert live.get(prefix + si.RELEASE) is None
+
+
+def test_staging_needs_no_claim_and_names_are_reserved(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    _, staging = stores(cfg)
+    si.push(plan(cfg, folder, staging=True), publisher="Ada")
+    assert staging.get(f"{SLUG}/v1/{si.CLAIM}") is None
+    (folder / si.CLAIM).write_text("{}")
+    with pytest.raises(PublishingError) as exc:
+        plan(cfg, folder, staging=True, replace=True)
+    assert any(i.path == si.CLAIM for i in exc.value.issues)
+
+
+def test_storage_errors_are_one_line_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from botocore.exceptions import NoCredentialsError
+
+    def boom(_args: object) -> int:
+        raise NoCredentialsError()
+
+    # register() looks the command up when the parser is built, so the patch applies.
+    monkeypatch.setattr("afh_publishing.cli.si.cmd_si_list", boom)
+    rc = cli.main(["si", "list"])
+    assert rc == 1
+    assert capsys.readouterr().err.startswith("storage error: Unable to locate credentials")

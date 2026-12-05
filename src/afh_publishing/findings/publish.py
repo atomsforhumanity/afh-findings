@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import tempfile
 from collections.abc import Callable
@@ -291,7 +290,8 @@ def set_status(
 
 
 def verify(store: Store, finding_id: str, version: int | None = None) -> list[str]:
-    """Download a published version and check every file against its checksum."""
+    """Check every file of a published version, and its zip, against their checksums
+    (streamed from the store, not held in memory)."""
     index, _ = registry.load(store)
     f = index["findings"].get(finding_id)
     if f is None:
@@ -304,17 +304,17 @@ def verify(store: Store, finding_id: str, version: int | None = None) -> list[st
     problems = []
     for line in got[0].decode().splitlines():
         digest, rel = line.split("  ", 1)
-        obj = store.get(prefix + rel)
-        if obj is None:
+        actual = store.sha256(prefix + rel)
+        if actual is None:
             problems.append(f"missing {rel}")
-        elif hashlib.sha256(obj[0]).hexdigest() != digest:
+        elif actual != digest:
             problems.append(f"checksum mismatch {rel}")
     archive = f"{finding_id}-v{v}.zip"
     zipsum = store.get(prefix + archive + ".sha256")
-    zipobj = store.get(prefix + archive)
-    if zipsum is None or zipobj is None:
+    actual = store.sha256(prefix + archive)
+    if zipsum is None or actual is None:
         problems.append("missing archive or its checksum")
-    elif hashlib.sha256(zipobj[0]).hexdigest() != zipsum[0].decode().split()[0]:
+    elif actual != zipsum[0].decode().split()[0]:
         problems.append("archive checksum mismatch")
     return problems
 

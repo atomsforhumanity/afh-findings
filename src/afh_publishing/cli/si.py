@@ -8,27 +8,36 @@ import sys
 from pathlib import Path
 
 from afh_publishing import si
-from afh_publishing.cli.common import confirm, load_config, print_issues
+from afh_publishing.cli.common import (
+    SubParsers,
+    confirm,
+    load_config,
+    print_issues,
+    require_publisher,
+)
 from afh_publishing.errors import PublishingError
 from afh_publishing.files import format_bytes
+
+DRY_RUN_LISTED = 200  # files a dry run lists before it summarises (all of them with -v)
 
 
 def cmd_si_push(args: argparse.Namespace) -> int:
     cfg = load_config(args)
-    target = si.site(cfg, args.staging)
-    store = si.open_site(cfg, target)
+    target = si.target(cfg, args.staging)
+    options = si.PushOptions(
+        replace=args.replace,
+        allow=tuple(args.allow),
+        feature=args.feature,
+        also_for=tuple(args.also_for),
+    )
     try:
         p = si.plan(
             Path(args.dir),
             args.slug,
             args.version,
-            cfg,
-            store,
             target,
-            replace=args.replace,
-            allow=args.allow,
-            feature=args.feature,
-            also_for=args.also_for,
+            internal_hosts=cfg.internal_hosts,
+            options=options,
         )
     except PublishingError as exc:
         print_issues(exc.issues)
@@ -39,14 +48,16 @@ def cmd_si_push(args: argparse.Namespace) -> int:
         print(f"  skipped (hidden or system file): {rel}")
     print(f"{p.slug} v{p.version}:\n{p.describe()}")
     if args.dry_run:
-        shown = p.files if len(p.files) <= 200 or args.verbose else p.files[:50]
+        shown = p.files if args.verbose else p.files[:DRY_RUN_LISTED]
         for f in shown:
             print(f"  {f.size:>12,}  {f.content_type:<40} {f.path}")
         if len(shown) < len(p.files):
             print(f"  ... and {len(p.files) - len(shown):,} more (-v lists them all)")
         print("Dry run: nothing uploaded.")
         return 0
-    if target.live and not confirm(
+    if not require_publisher(cfg):
+        return 1
+    if target.site.live and not confirm(
         "A released version can't be changed or taken back. Release it?", args.yes
     ):
         print("Nothing uploaded.")
@@ -54,25 +65,25 @@ def cmd_si_push(args: argparse.Namespace) -> int:
     try:
         si.push(
             p,
-            store,
             publisher=cfg.publisher,
+            resume=args.resume,
             progress=print if args.verbose or len(p.files) > 1000 else lambda _m: None,
             workers=args.workers,
         )
     except PublishingError as exc:
         print(f"Not released: {exc}", file=sys.stderr)
         return 1
-    where = p.url if cfg.store == "r2" else f"{store.describe()} (not on the site)"
+    where = p.url if cfg.store == "r2" else f"{target.store.describe()} (not on the site)"
     print(f"Released {p.slug} v{p.version}: {where}")
-    if not target.live:
+    if not target.site.live:
         print("  Staging: files may be replaced, and are deleted after 30 days.")
     return 0
 
 
 def cmd_si_list(args: argparse.Namespace) -> int:
     cfg = load_config(args)
-    target = si.site(cfg, args.staging)
-    rels = si.releases(si.open_site(cfg, target), args.slug)
+    target = si.target(cfg, args.staging)
+    rels = si.releases(target.store, args.slug)
     if args.json:
         print(json.dumps(rels, indent=1, ensure_ascii=False))
         return 0
@@ -80,43 +91,42 @@ def cmd_si_list(args: argparse.Namespace) -> int:
         files = r.get("files") or []
         count = int(r.get("file_count") or len(files))
         size = int(r.get("total_bytes") or sum(int(f["size"]) for f in files))
-        also = [c["slug"] for c in r.get("covers") or []]
         print(
-            f"{target.url}/{r['slug']}/v{r['version']}/  {str(r['released'])[:10]}  "
+            f"{target.site.url}/{r['slug']}/v{r['version']}/  {str(r['released'])[:10]}  "
             f"{count:,} files, {format_bytes(size)}  ({r.get('publisher') or 'unknown'})"
-            + (f"\n    also the SI of: {', '.join(also)}" if also else "")
         )
+        also = [c["slug"] for c in r.get("covers") or []]
+        if also:
+            print(f"    also the SI of: {', '.join(also)}")
     if not rels:
-        print(
-            f"Nothing released on the {target.name} site"
-            + (f" for {args.slug}" if args.slug else "")
-        )
+        where = f" for {args.slug}" if args.slug else ""
+        print(f"Nothing released on the {target.site.name} site{where}")
     return 0
 
 
 def cmd_si_verify(args: argparse.Namespace) -> int:
     cfg = load_config(args)
-    store = si.open_site(cfg, si.site(cfg, args.staging))
-    problems = si.verify(store, args.slug, args.version, full=args.full)
-    for p in problems:
-        print(f"  {p}")
-    if problems:
-        print(f"{len(problems)} problem(s)")
+    store = si.target(cfg, args.staging).store
+    result = si.verify(store, args.slug, args.version, full=args.full)
+    for problem in result.problems:
+        print(f"  {problem}")
+    if result.problems:
+        print(f"{len(result.problems)} problem(s)")
         return 1
-    got = store.get(f"{args.slug}/v{args.version}/{si.RELEASE}")
-    count = int(json.loads(got[0]).get("file_count") or 0) if got else 0
-    if args.full or count <= si.INLINE_FILES_MAX:
-        print("OK: every file matches its checksum")
+    if result.hashed == result.files:
+        print(f"OK: all {result.files:,} files match their checksums")
     else:
         print(
-            f"OK: all {count:,} files are there with their recorded sizes "
-            "(--full also checks every checksum)"
+            f"OK: all {result.files:,} files are there with their recorded sizes; "
+            f"{result.hashed:,} checksums checked (--full checks every one)"
         )
     return 0
 
 
 def cmd_si_promote(args: argparse.Namespace) -> int:
     cfg = load_config(args)
+    if not require_publisher(cfg):
+        return 1
     live = si.site(cfg, False)
     print(
         f"Copy {args.slug} v{args.version} from staging to {live.url}/{args.slug}/v{args.version}/ "
@@ -131,6 +141,7 @@ def cmd_si_promote(args: argparse.Namespace) -> int:
             args.slug,
             args.version,
             publisher=cfg.publisher,
+            resume=args.resume,
             progress=print,
             workers=args.workers,
         )
@@ -146,7 +157,7 @@ def cmd_si_promote(args: argparse.Namespace) -> int:
     return 0
 
 
-def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
+def register(sub: SubParsers) -> None:
     """Add the `si` command group to `sub`."""
     s = sub.add_parser(
         "si", help="supporting information for publications on The Stacks (publications.afh.org)"
@@ -194,7 +205,15 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     )
     t.add_argument("--workers", type=int, default=si.WORKERS, help="parallel uploads")
     t.add_argument("--publisher", help="your name (default: publisher in the config)")
-    t.add_argument("-v", "--verbose", action="store_true", help="print each file as it uploads")
+    t.add_argument(
+        "--resume", action="store_true", help="live: take over a push that stopped part way"
+    )
+    t.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="list every file in a dry run, and show progress",
+    )
     t.set_defaults(func=cmd_si_push)
 
     t = si_sub.add_parser(
@@ -206,6 +225,7 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     t.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     t.add_argument("--workers", type=int, default=si.WORKERS, help="parallel copies")
     t.add_argument("--publisher", help="your name (default: publisher in the config)")
+    t.add_argument("--resume", action="store_true", help="take over a promote that stopped")
     t.set_defaults(func=cmd_si_promote)
 
     t = si_sub.add_parser("list", help="list released versions")

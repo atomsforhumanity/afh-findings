@@ -13,6 +13,7 @@ from pathlib import Path
 
 from afh_publishing import TOOL
 from afh_publishing.cli import findings, si
+from afh_publishing.errors import PublishingError
 
 
 def parser() -> argparse.ArgumentParser:
@@ -37,6 +38,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except ValueError as exc:
+    except (ValueError, PublishingError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print(
+            "Interrupted. Nothing half-done is visible; run the same command again.",
+            file=sys.stderr,
+        )
+        return 130
+    except Exception as exc:
+        # Storage and network failures: the service's own message, not a traceback.
+        if type(exc).__module__.split(".")[0] in ("botocore", "boto3", "s3transfer", "urllib3"):
+            print(f"storage error: {exc}", file=sys.stderr)
+            return 1
+        raise

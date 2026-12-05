@@ -81,3 +81,15 @@ def cfg(tmp_path: Path) -> Config:
 @pytest.fixture
 def store(tmp_path: Path) -> FileStore:
     return FileStore(tmp_path / "store")
+
+
+@pytest.fixture(autouse=True)
+def _no_user_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep the developer's settings out of every test: their AFH_* variables (a rehearsal
+    bucket, say) and their config file."""
+    import os
+
+    for name in list(os.environ):
+        if name.startswith(("AFH_PUBLISHING_", "AFH_FINDINGS_")):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-config"))
