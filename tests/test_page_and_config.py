@@ -46,15 +46,14 @@ def test_new_env_prefix_wins_and_old_still_works(tmp_path):
     assert cfg.account_id == "new"
 
 
-def test_finding_word_is_optional():
-    from afh_publishing.cli import _drop_finding_word
+def test_command_groups_and_the_old_spelling():
+    from afh_publishing.cli import findings, parser, si
 
-    assert _drop_finding_word(["finding", "publish", "x"]) == ["publish", "x"]
-    assert _drop_finding_word(["--store", "file:/d", "finding", "check", "x"]) == [
-        "--store",
-        "file:/d",
-        "check",
-        "x",
-    ]
-    assert _drop_finding_word(["si", "push", "finding"]) == ["si", "push", "finding"]
-    assert _drop_finding_word(["publish", "x"]) == ["publish", "x"]
+    p = parser()
+    assert p.parse_args(["finding", "publish", "x"]).func is findings.cmd_publish
+    assert p.parse_args(["findings", "check", "x"]).func is findings.cmd_check
+    assert p.parse_args(["--store", "file:/d", "finding", "list"]).func is findings.cmd_list
+    assert p.parse_args(["si", "list"]).func is si.cmd_si_list
+    # `afh-findings publish x`, as before the rename; kept out of --help.
+    assert p.parse_args(["publish", "x"]).func is findings.cmd_publish
+    assert "reindex" not in p.format_help()
