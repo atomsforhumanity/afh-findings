@@ -135,7 +135,7 @@ def resolve(
     for path in files:
         try:
             prof = from_file(path)
-        except Exception as exc:  # a broken local profile should say why
+        except Exception as exc:  # noqa: BLE001 (any error in a local profile file is reported)
             issues.append(error("profile", f"{path}: {exc}"))
             continue
         active[prof.name] = prof

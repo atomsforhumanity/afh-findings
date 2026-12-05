@@ -104,7 +104,7 @@ class FileStore(Store):
         return f"folder {self.root}"
 
     def _path(self, key: str) -> Path:
-        if key.startswith("/") or ".." in key.split("/") or key.startswith(".meta"):
+        if key.startswith(("/", ".meta")) or ".." in key.split("/"):
             raise ValueError(f"bad key {key!r}")
         return self.root / key
 
@@ -155,7 +155,14 @@ class FileStore(Store):
         mp.write_text(json.dumps({"content_type": content_type, "metadata": metadata or {}}))
 
     def put_bytes(
-        self, key, data, content_type, *, if_none_match=False, if_match=None, metadata=None
+        self,
+        key: str,
+        data: bytes,
+        content_type: str,
+        *,
+        if_none_match: bool = False,
+        if_match: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> str:
         p = self._path(key)
         with self._lock():
@@ -171,7 +178,9 @@ class FileStore(Store):
             self._write_meta(key, content_type, metadata)
         return self._etag(data)
 
-    def put_file(self, key, path, content_type, metadata=None) -> None:
+    def put_file(
+        self, key: str, path: Path, content_type: str, metadata: dict[str, str] | None = None
+    ) -> None:
         p = self._path(key)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".partial")
@@ -199,7 +208,9 @@ class FileStore(Store):
             return []
         return sorted(p.name for p in base.iterdir() if p.is_dir() and p.name != ".meta")
 
-    def copy_in(self, src, key, content_type, metadata, size) -> None:
+    def copy_in(
+        self, src: Store, key: str, content_type: str, metadata: dict[str, str], size: int
+    ) -> None:
         if not isinstance(src, FileStore):
             raise TypeError("a folder store copies only from another folder store")
         self.put_file(key, src._path(key), content_type, metadata)
@@ -281,7 +292,14 @@ class R2Store(Store):
         )
 
     def put_bytes(
-        self, key, data, content_type, *, if_none_match=False, if_match=None, metadata=None
+        self,
+        key: str,
+        data: bytes,
+        content_type: str,
+        *,
+        if_none_match: bool = False,
+        if_match: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> str:
         from botocore.exceptions import ClientError
 
@@ -305,7 +323,9 @@ class R2Store(Store):
             raise
         return str(resp["ETag"])
 
-    def put_file(self, key, path, content_type, metadata=None) -> None:
+    def put_file(
+        self, key: str, path: Path, content_type: str, metadata: dict[str, str] | None = None
+    ) -> None:
         self.client.upload_file(
             str(path),
             self.bucket,
@@ -354,7 +374,9 @@ class R2Store(Store):
                 out[obj["Key"]] = int(obj["Size"])
         return out
 
-    def copy_in(self, src, key, content_type, metadata, size) -> None:
+    def copy_in(
+        self, src: Store, key: str, content_type: str, metadata: dict[str, str], size: int
+    ) -> None:
         """Server-side copy between buckets of one account. Objects of 5 GiB and more are
         copied in 1 GiB parts (CopyObject's limit)."""
         if not isinstance(src, R2Store):

@@ -104,7 +104,7 @@ def _build(
         published=published,
         publisher=cfg.publisher,
         change=plan.change,
-        profiles={name: "passed" for name in checked.profiles},
+        profiles=dict.fromkeys(checked.profiles, "passed"),
         private_code=checked.private_code,
         affiliation=cfg.affiliation,
         site_url=cfg.site_url,
@@ -268,13 +268,10 @@ def set_status(
         raise PublishingError(f"{finding_id} is not published")
     if kind in ("retract", "withdraw") and not reason:
         raise PublishingError(f"{kind} needs --reason; readers see it")
-    if kind == "supersede":
-        if (
-            not superseded_by
-            or superseded_by not in index["findings"]
-            or superseded_by == finding_id
-        ):
-            raise PublishingError("supersede needs --by with another published finding")
+    if kind == "supersede" and (
+        not superseded_by or superseded_by not in index["findings"] or superseded_by == finding_id
+    ):
+        raise PublishingError("supersede needs --by with another published finding")
     if kind == "link" and doi is None and stacks_url is None:
         raise PublishingError("link needs --doi and/or --stacks-url")
     event: dict[str, Any] = {"id": finding_id, "type": kind, "at": at or now(), "by": by}

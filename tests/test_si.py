@@ -47,6 +47,12 @@ def stores(cfg: Config) -> tuple[FileStore, FileStore]:
     return live, staging
 
 
+def content_type(store: FileStore, key: str) -> str | None:
+    info = store.head(key)
+    assert info is not None, key
+    return info.content_type
+
+
 def plan(
     cfg: Config,
     folder: Path,
@@ -56,7 +62,7 @@ def plan(
     staging: bool = False,
     **options: Any,
 ) -> si.Plan:
-    opts = {k: tuple(v) if isinstance(v, list) else v for k, v in options.items()}
+    opts: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in options.items()}
     return si.plan(
         folder,
         slug,
@@ -85,12 +91,12 @@ def test_push_releases_once_with_types_and_checksums(tmp_path: Path, cfg: Config
     release = si.push(p, publisher=cfg.publisher)
     assert release["entry"] == "index.html"
     assert release["feature"] == "figure-tour.html"
-    titles = {f["path"]: f.get("title") for f in release["files"]}  # type: ignore[union-attr]
+    titles = {f["path"]: f.get("title") for f in release["files"]}
     assert titles["figure-tour.html"] == "Tour of the chair & boat TSs"
     assert titles["data/barriers.csv"] is None
-    assert live.head(f"{SLUG}/v1/figure-tour.html").content_type == "text/html; charset=utf-8"
-    assert live.head(f"{SLUG}/v1/data/barriers.csv").content_type == "text/csv; charset=utf-8"
-    assert live.head(f"{SLUG}/v1/refs.bib").content_type == "text/x-bibtex; charset=utf-8"
+    assert content_type(live, f"{SLUG}/v1/figure-tour.html") == "text/html; charset=utf-8"
+    assert content_type(live, f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
+    assert content_type(live, f"{SLUG}/v1/refs.bib") == "text/x-bibtex; charset=utf-8"
     assert si.verify(live, SLUG, 1).problems == []
     rels = si.releases(live)
     assert [(r["slug"], r["version"], r["site"]) for r in rels] == [(SLUG, 1, "live")]
@@ -147,7 +153,7 @@ def test_staging_replaces_only_with_replace(tmp_path: Path, cfg: Config) -> None
 )
 def test_privacy_scan_blocks_machine_details(tmp_path: Path, cfg: Config, leak: str) -> None:
     folder = make_si(tmp_path / "si", figure=f'<script>var env={{"path":"{leak}"}}</script>')
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     with pytest.raises(PublishingError) as exc:
         plan(cfg, folder)
     assert any(i.level == "error" for i in exc.value.issues)
@@ -160,13 +166,13 @@ def test_scan_leaves_urls_alone(tmp_path: Path, cfg: Config) -> None:
         tmp_path / "si",
         figure='<a href="https://example.org/srv/data/mnt/x">ok</a> <a href="data/x.csv">x</a>',
     )
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     plan(cfg, folder)
 
 
 @pytest.mark.parametrize("slug", ["Result-X", "result_x", "-x", "x--y", "../x", ""])
 def test_bad_slugs(tmp_path: Path, cfg: Config, slug: str) -> None:
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     with pytest.raises(PublishingError, match="slug"):
         plan(cfg, make_si(tmp_path / "si"), slug=slug)
 
@@ -175,7 +181,7 @@ def test_reserved_and_awkward_names(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
     (folder / "_release.json").write_text("{}")
     (folder / "what?.html").write_text("x")
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     with pytest.raises(PublishingError) as exc:
         plan(cfg, folder)
     where = {i.path for i in exc.value.issues}
@@ -221,7 +227,7 @@ def test_cli_dry_run_then_staging_then_live(
 )
 def test_credentials_but_not_base64(tmp_path: Path, cfg: Config, text: str, blocked: bool) -> None:
     folder = make_si(tmp_path / "si", figure=f"<script>{text}</script>")
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     if blocked:
         with pytest.raises(PublishingError) as exc:
             plan(cfg, folder)
@@ -265,7 +271,7 @@ def test_verify_says_what_it_checked(
 ) -> None:
     monkeypatch.setattr(si, "INLINE_FILES_MAX", 2)
     folder = make_si(tmp_path / "si")
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     si.push(plan(cfg, folder), publisher=None)
     assert run(cfg.store, "si", "verify", SLUG, "1") == 0
     assert "all 4 files are there with their recorded sizes" in capsys.readouterr().out
@@ -275,7 +281,7 @@ def test_verify_says_what_it_checked(
 
 def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
-    live, _ = stores(cfg)
+    _live, _ = stores(cfg)
     also = [
         "result-dft-transfer=figure-tour.html#panel-b",
         "result-dft-transfer=data/barriers.csv",
@@ -300,7 +306,7 @@ def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Con
 
 def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
-    live, staging = stores(cfg)
+    live, _staging = stores(cfg)
     with pytest.raises(PublishingError, match="isn't released on staging"):
         si.promote(cfg, SLUG, 1, publisher="Ada")
     p = plan(
@@ -319,7 +325,7 @@ def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: C
     assert doc["feature"] == "figure-tour.html"
     assert doc["covers"] == [{"slug": "result-dft-transfer", "pages": ["index.html"]}]
     assert live.get(f"{SLUG}/v1/stray.txt") is None
-    assert live.head(f"{SLUG}/v1/data/barriers.csv").content_type == "text/csv; charset=utf-8"
+    assert content_type(live, f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
     assert si.verify(live, SLUG, 1).problems == []
     with pytest.raises(PublishingError, match="already released on the live site"):
         si.promote(cfg, SLUG, 1, publisher="Ada")
@@ -349,7 +355,7 @@ def test_a_run_whose_claim_was_taken_over_seals_nothing(tmp_path: Path, cfg: Con
     mine = si._claim(live, prefix, "Ada", resume=False)
     si._claim(live, prefix, "Jan", resume=True)  # someone else takes over meanwhile
     doc = {"slug": SLUG, "version": 1}
-    with pytest.raises(PublishingError, match="took .* over"):
+    with pytest.raises(PublishingError, match=r"took .* over"):
         si._seal(live, prefix, doc, [], mine)
     assert live.get(prefix + si.RELEASE) is None
 

@@ -9,6 +9,7 @@ exact strings that are fine to publish.
 from __future__ import annotations
 
 import bz2
+import contextlib
 import getpass
 import gzip
 import io
@@ -77,10 +78,8 @@ def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
             )
         )
     hosts = [h for h in internal_hosts if h]
-    try:
+    with contextlib.suppress(OSError):
         hosts.append(socket.gethostname().split(".")[0])
-    except OSError:
-        pass
     user = getpass.getuser()
     if len(user) > 3 and user not in {"user", "root", "admin", "runner"}:
         hosts.append(user)

@@ -53,10 +53,38 @@ _TYPES: dict[str, str] = {
 }
 # Source code, inputs, logs and chemistry formats: shown in the browser as text rather than
 # downloaded.
-_PLAIN_TEXT = (
-    ".txt .py .sh .toml .yaml .yml .in .cfg .ini .r .jl .f90 .c .h .cpp .rs .ts "
-    ".xyz .pdb .mol .mol2 .sdf .cif .smi .gjf .com .inp .out .log .dat"
-).split()
+_PLAIN_TEXT = [
+    ".txt",
+    ".py",
+    ".sh",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".in",
+    ".cfg",
+    ".ini",
+    ".r",
+    ".jl",
+    ".f90",
+    ".c",
+    ".h",
+    ".cpp",
+    ".rs",
+    ".ts",
+    ".xyz",
+    ".pdb",
+    ".mol",
+    ".mol2",
+    ".sdf",
+    ".cif",
+    ".smi",
+    ".gjf",
+    ".com",
+    ".inp",
+    ".out",
+    ".log",
+    ".dat",
+]
 _PLAIN_TEXT_NAMES = {"SHA256SUMS", "README", "LICENSE"}
 
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
