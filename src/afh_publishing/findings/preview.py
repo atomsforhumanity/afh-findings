@@ -6,6 +6,7 @@ import html
 import json
 import posixpath
 import tempfile
+from collections.abc import Callable
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -150,13 +151,20 @@ class Handler(BaseHTTPRequestHandler):
         if ctype.startswith("text/html"):
             data = page.inject(data.decode("utf-8", errors="replace"), self._head(rel)).encode()
         self._send(200, data, ctype)
+        return None
 
     def _head(self, rel: str) -> str:
         return page.head_html(self.meta, self.site_url, f"/{self.meta['id']}/{rel}")
 
 
 def serve(
-    bundle_dir: Path, cfg: Config, *, port: int, finding_id: str, version: int, log=print
+    bundle_dir: Path,
+    cfg: Config,
+    *,
+    port: int,
+    finding_id: str,
+    version: int,
+    log: Callable[[str], None] = print,
 ) -> None:
     checked = checks.check_bundle(bundle_dir, cfg, network=False)
     for issue in checked.issues:
@@ -173,7 +181,7 @@ def serve(
             published=now(),
             publisher=cfg.publisher,
             change=None,
-            profiles={n: "preview" for n in checked.profiles},
+            profiles=dict.fromkeys(checked.profiles, "preview"),
             private_code=[],
             affiliation=cfg.affiliation,
             site_url=cfg.site_url,

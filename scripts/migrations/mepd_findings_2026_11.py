@@ -337,7 +337,9 @@ def prepare(bundles: Path, yamls: Path, out: Path) -> None:
             )
             change = None
             if v > 1:
-                h = next((h for h in record.get("history", []) if int(h["version"]) == v), {})
+                h: dict[str, Any] = next(
+                    (h for h in record.get("history", []) if int(h["version"]) == v), {}
+                )
                 kind = (
                     h.get("change")
                     if h.get("change")

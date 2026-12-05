@@ -12,6 +12,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from afh_publishing.config import Config
 from afh_publishing.findings import publish
@@ -85,7 +86,7 @@ def main(out: Path) -> None:
         t = Path(tmp)
         store = FileStore(t / "store")
         cfg = Config(store=f"file:{store.root}", publisher="Ada Example")
-        quiet = {"network": False, "log": lambda _m: None}
+        quiet: dict[str, Any] = {"network": False, "log": lambda _m: None}
 
         a = bundle(
             t / "a",

@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from afh_publishing import privacy
 from afh_publishing.config import Config
 from afh_publishing.findings import bundle, links, profiles
@@ -56,7 +58,7 @@ def check_bundle(
         raw = mf.read(bundle_dir)
     except (FileNotFoundError, ValueError) as exc:
         return Checked(None, [], [error("manifest", str(exc), mf.SOURCE_NAME)])
-    except Exception as exc:  # YAML syntax errors
+    except yaml.YAMLError as exc:
         return Checked(None, [], [error("manifest", f"cannot parse: {exc}", mf.SOURCE_NAME)])
 
     active, issues = profiles.resolve(raw, extra_profiles or [], profile_files or [])

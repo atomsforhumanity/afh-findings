@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from typing import Any
 
 import pytest
 from conftest import FINDING_YAML, make_bundle
@@ -39,24 +40,26 @@ def test_publish_numbers_and_files(bundle_dir, cfg, store):
     assert "private" not in manifest and "scratch disk" not in json.dumps(manifest)
     assert manifest["license"] == {"text": "CC-BY-4.0", "data": "CC0-1.0", "code": "MIT"}
     assert manifest["authors"][0]["affiliation"] == cfg.affiliation
-    assert store.head("F0001/v1/index.html").content_type.startswith("text/html")
+    info = store.head("F0001/v1/index.html")
+    assert info is not None and str(info.content_type).startswith("text/html")
     assert publish.verify(store, "F0001") == []
 
 
 def test_archive_is_byte_reproducible_and_complete(bundle_dir, cfg, tmp_path):
     checked = checks.check_bundle(bundle_dir, cfg, network=False)
-    kw = dict(
-        finding_id="F0009",
-        version=2,
-        published="2026-11-04T12:00:00Z",
-        publisher="Ada",
-        change=None,
-        profiles={},
-        private_code=[],
-        affiliation=None,
-        site_url="https://findings.afh.org",
-        tool_version="t",
-    )
+    assert checked.source is not None
+    kw: dict[str, Any] = {
+        "finding_id": "F0009",
+        "version": 2,
+        "published": "2026-11-04T12:00:00Z",
+        "publisher": "Ada",
+        "change": None,
+        "profiles": {},
+        "private_code": [],
+        "affiliation": None,
+        "site_url": "https://findings.afh.org",
+        "tool_version": "t",
+    }
     a = bundle.build(checked.source, checked.files, tmp_path / "a", **kw)
     b = bundle.build(checked.source, checked.files, tmp_path / "b", **kw)
     za, zb = (x.root / "F0009-v2.zip" for x in (a, b))
@@ -160,7 +163,7 @@ def test_status_events_and_rebuild(bundle_dir, cfg, store):
     result = registry.rebuild(store)
     rebuilt, incomplete = result.index, result.incomplete
     assert incomplete == []
-    strip = lambda idx: {k: {kk: vv for kk, vv in v.items()} for k, v in idx["findings"].items()}  # noqa: E731
+    strip = lambda idx: {k: dict(v.items()) for k, v in idx["findings"].items()}  # noqa: E731
     assert strip(rebuilt) == strip(live)
     assert live["findings"]["F0002"]["state"] == "retracted"
     assert live["findings"]["F0001"]["stacks_url"].endswith("/x")

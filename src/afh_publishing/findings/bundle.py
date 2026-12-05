@@ -140,7 +140,7 @@ def license_text(
     if credited:
         lines += ["", "## Sources to credit", ""]
         for u in credited:
-            ref = u.get("doi") and f"doi:{u['doi']}" or u.get("url", "")
+            ref = (u.get("doi") and f"doi:{u['doi']}") or u.get("url", "")
             lic_note = f", {u['license']}" if u.get("license") else ""
             lines.append(f"- {u['name']}{' (' + ref + lic_note + ')' if ref or lic_note else ''}")
     return "\n".join(lines) + "\n"
