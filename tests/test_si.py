@@ -208,3 +208,91 @@ def test_credentials_but_not_base64(tmp_path: Path, cfg: Config, text: str, bloc
         assert any("credential" in i.message for i in exc.value.issues)
     else:
         si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+
+
+def test_large_release_lists_files_separately(
+    tmp_path: Path, cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(si, "INLINE_FILES_MAX", 2)
+    folder = make_si(tmp_path / "si")
+    (folder / "reactions" / "r1").mkdir(parents=True)
+    for i in range(60):  # a big generated folder: not start pages
+        (folder / "reactions" / f"r{i}.html").write_text(f"<title>Reaction {i}</title>")
+    (folder / "s").mkdir()
+    (folder / "s" / "claisen.html").write_text("<title>W8 Claisen · SI</title>")
+    live, _ = stores(cfg)
+    p = si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False))
+    doc = si.push(p, live, publisher=None, workers=8)
+    assert "files" not in doc and doc["files_list"] == si.FILES_LIST
+    assert doc["file_count"] == len(p.files) == 65  # 4 from make_si, 60 reactions, 1 in s/
+    assert [x["path"] for x in doc["pages"]] == ["index.html", "figure-tour.html", "s/claisen.html"]
+    listed = si.release_files(live, f"{SLUG}/v1/", doc)
+    assert {f["path"] for f in listed} == {f.path for f in p.files}
+    assert si.verify(live, SLUG, 1) == []
+    assert si.verify(live, SLUG, 1, full=True) == []
+    # A file changed behind the tool's back is caught by size, and by hash with --full.
+    key = f"{SLUG}/v1/reactions/r3.html"
+    live.put_bytes(key, b"<title>Reaction 3</title>!", "text/html; charset=utf-8")
+    assert si.verify(live, SLUG, 1) == ["size differs: reactions/r3.html"]
+    live.put_bytes(key, b"<title>Reaction 9</title>", "text/html; charset=utf-8")
+    assert si.verify(live, SLUG, 1) == []
+    assert si.verify(live, SLUG, 1, full=True) == ["checksum differs: reactions/r3.html"]
+    assert [(r["slug"], r["version"]) for r in si.releases(live)] == [(SLUG, 1)]
+
+
+def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+    s = si.site(cfg, False)
+    also = [
+        "result-dft-transfer=figure-tour.html#panel-b",
+        "result-dft-transfer=data/barriers.csv",
+        "observation-endpoints",
+    ]
+    p = si.plan(folder, SLUG, 1, cfg, live, s, also_for=also)
+    assert p.covers == [
+        {"slug": "result-dft-transfer", "pages": ["figure-tour.html#panel-b", "data/barriers.csv"]},
+        {"slug": "observation-endpoints", "pages": []},
+    ]
+    assert "also the SI of result-dft-transfer" in p.describe()
+    doc = si.push(p, live, publisher=None)
+    assert doc["covers"] == p.covers
+    for bad, why in [
+        ("Not_A_Slug=index.html", "not a Stacks slug"),
+        (f"{SLUG}=index.html", "the slug being released"),
+        ("result-dft-transfer=missing.html", "no page missing.html"),
+    ]:
+        with pytest.raises(si.SIError, match=why):
+            si.plan(folder, SLUG, 2, cfg, live, s, also_for=[bad])
+
+
+def test_promote_copies_a_checked_staging_version_to_live(tmp_path: Path, cfg: Config) -> None:
+    folder = make_si(tmp_path / "si")
+    live, staging = stores(cfg)
+    with pytest.raises(si.SIError, match="isn't released on staging"):
+        si.promote(cfg, SLUG, 1, publisher="Ada")
+    p = si.plan(
+        folder,
+        SLUG,
+        1,
+        cfg,
+        staging,
+        si.site(cfg, True),
+        feature="figure-tour.html",
+        also_for=["result-dft-transfer=index.html"],
+    )
+    si.push(p, staging, publisher="Jan")
+    # Something stale in the live prefix (an interrupted earlier promote) is cleared.
+    live.put_bytes(f"{SLUG}/v1/stray.txt", b"x", "text/plain; charset=utf-8")
+    doc = si.promote(cfg, SLUG, 1, publisher="Ada")
+    assert doc["site"] == "live" and doc["publisher"] == "Ada"
+    assert doc["promoted_from"]["publisher"] == "Jan"
+    assert doc["feature"] == "figure-tour.html"
+    assert doc["covers"] == [{"slug": "result-dft-transfer", "pages": ["index.html"]}]
+    assert live.get(f"{SLUG}/v1/stray.txt") is None
+    assert live.content_type(f"{SLUG}/v1/data/barriers.csv") == "text/csv; charset=utf-8"
+    assert si.verify(live, SLUG, 1) == []
+    with pytest.raises(si.SIError, match="already released on the live site"):
+        si.promote(cfg, SLUG, 1, publisher="Ada")
+    store = cfg.store
+    assert run(store, "si", "promote", SLUG, "1", "--yes") == 1  # refused: already live

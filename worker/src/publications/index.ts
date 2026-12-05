@@ -15,7 +15,7 @@
 import { STATIC_FILES } from "../generated/static";
 import { loadCatalog, loadRelease, loadReleases } from "./catalog";
 import * as pages from "./pages";
-import type { Env, Release } from "./types";
+import type { Env, Release, ReleaseFile } from "./types";
 
 const SHORT = "public, max-age=300";
 const HTML_FILE = "public, max-age=3600";
@@ -121,9 +121,11 @@ async function route(req: Request, url: URL, ctx: Ctx): Promise<Response> {
   if (rest === "/") {
     const catalog = await loadCatalog(ctx.env, ctx.staging);
     const pub = catalog.publications.find((p) => p.slug === slug) ?? null;
-    const releases = catalog.si.get(slug)?.releases ?? (await loadReleases(ctx.bucket, slug, !ctx.staging));
-    if (!pub && !releases.length) return notFound(ctx);
-    return html(pages.publication(pub, slug, releases, ctx), ctx);
+    const si = catalog.si.get(slug);
+    const releases = si?.releases ?? (await loadReleases(ctx.bucket, slug, !ctx.staging));
+    const shared = si?.shared ?? [];
+    if (!pub && !releases.length && !shared.length) return notFound(ctx);
+    return html(pages.publication(pub, slug, releases, shared, catalog, ctx), ctx);
   }
 
   const vm = /^\/v(\d+)(\/.*)?$/.exec(rest);
@@ -136,37 +138,86 @@ async function route(req: Request, url: URL, ctx: Ctx): Promise<Response> {
 }
 
 async function serveFile(req: Request, ctx: Ctx, release: Release, relIn: string): Promise<Response> {
-  let rel = relIn;
-  const base = `/${release.slug}/v${release.version}/`;
-  if (rel === "_release.json") {
+  if (relIn === "_release.json") {
     return respond(JSON.stringify(release, null, 1), 200, "application/json; charset=utf-8", ctx, IMMUTABLE, { "access-control-allow-origin": "*" });
   }
+  return release.files ? serveListed(req, ctx, release, release.files, relIn) : serveLarge(req, ctx, release, relIn);
+}
+
+/** A version that lists its files in _release.json: only those files are served. */
+async function serveListed(req: Request, ctx: Ctx, release: Release, files: ReleaseFile[], relIn: string): Promise<Response> {
+  let rel = relIn;
+  const base = `/${release.slug}/v${release.version}/`;
   const isDir = rel === "" || rel.endsWith("/");
   const dir = rel.replace(/\/$/, "");
   const inDir = (f: { path: string }) => (dir === "" ? true : f.path.startsWith(`${dir}/`));
-  if (isDir || (!release.files.some((f) => f.path === rel) && release.files.some(inDir))) {
+  if (isDir || (!files.some((f) => f.path === rel) && files.some(inDir))) {
     if (!isDir) return redirect(`${base}${rel}/`, ctx);
     const index = dir === "" ? "index.html" : `${dir}/index.html`;
-    if (release.files.some((f) => f.path === index)) {
+    if (files.some((f) => f.path === index)) {
       rel = index;
-    } else if (release.files.some(inDir)) {
-      const catalog = await loadCatalog(ctx.env, ctx.staging);
-      const pub = catalog.publications.find((p) => p.slug === release.slug) ?? null;
-      return html(pages.listing(release, dir, pub, ctx), ctx);
+    } else if (files.some(inDir)) {
+      const pub = await publicationFor(ctx, release.slug);
+      return html(pages.listing(release, dir, listedEntries(files, dir), pub, ctx), ctx);
     } else {
       return notFound(ctx);
     }
   }
-  const file = release.files.find((f) => f.path === rel);
+  const file = files.find((f) => f.path === rel);
   if (!file) return notFound(ctx);
+  return sendObject(req, ctx, `${base.slice(1)}${rel}`, file.type);
+}
 
-  const isHtml = /\.html?$/i.test(rel);
+/** A version too big to list its files inline (more than 2,000): every object under the
+ * sealed prefix is served, and folders are listed from the bucket. */
+async function serveLarge(req: Request, ctx: Ctx, release: Release, rel: string): Promise<Response> {
+  const prefix = `${release.slug}/v${release.version}/`;
+  if (rel === "" || rel.endsWith("/")) {
+    const index = await sendObject(req, ctx, `${prefix}${rel}index.html`, "text/html; charset=utf-8");
+    if (index.status !== 404) return index;
+    const page = await ctx.bucket.list({ prefix: `${prefix}${rel}`, delimiter: "/", limit: 1000 });
+    if (!page.objects.length && !page.delimitedPrefixes.length) return notFound(ctx);
+    const entries = [
+      ...page.delimitedPrefixes.map((p) => ({ name: p.slice(prefix.length + rel.length).replace(/\/$/, ""), size: null, isDir: true })),
+      ...page.objects
+        .filter((o) => !(rel === "" && (o.key.endsWith("/_release.json"))))
+        .map((o) => ({ name: o.key.slice(prefix.length + rel.length), size: o.size, isDir: false })),
+    ];
+    const pub = await publicationFor(ctx, release.slug);
+    return html(pages.listing(release, rel.replace(/\/$/, ""), entries, pub, ctx, page.truncated), ctx);
+  }
+  const res = await sendObject(req, ctx, `${prefix}${rel}`, null);
+  if (res.status !== 404) return res;
+  const folder = await ctx.bucket.list({ prefix: `${prefix}${rel}/`, limit: 1 });
+  return folder.objects.length ? redirect(`/${prefix}${rel}/`, ctx) : res;
+}
+
+async function publicationFor(ctx: Ctx, slug: string) {
+  const catalog = await loadCatalog(ctx.env, ctx.staging);
+  return catalog.publications.find((p) => p.slug === slug) ?? null;
+}
+
+function listedEntries(files: ReleaseFile[], dir: string): pages.ListEntry[] {
+  const prefix = dir ? `${dir}/` : "";
+  const entries = new Map<string, pages.ListEntry>();
+  for (const f of files) {
+    if (!f.path.startsWith(prefix)) continue;
+    const [head, ...more] = f.path.slice(prefix.length).split("/");
+    const e = entries.get(head) ?? { name: head, size: 0, isDir: more.length > 0, title: more.length ? undefined : f.title };
+    e.size = (e.size ?? 0) + f.size;
+    entries.set(head, e);
+  }
+  return [...entries.values()];
+}
+
+async function sendObject(req: Request, ctx: Ctx, key: string, type: string | null): Promise<Response> {
+  const isHtml = /\.html?$/i.test(key);
   const range = req.headers.has("range") && !isHtml ? req.headers : undefined;
-  const obj = await ctx.bucket.get(`${base.slice(1)}${rel}`, { onlyIf: req.headers, range });
+  const obj = await ctx.bucket.get(key, { onlyIf: req.headers, range });
   if (obj === null) return notFound(ctx);
   const headers = new Headers(BASE_HEADERS);
   obj.writeHttpMetadata(headers);
-  if (!headers.get("content-type")) headers.set("content-type", file.type || "application/octet-stream");
+  if (!headers.get("content-type")) headers.set("content-type", type || "application/octet-stream");
   headers.set("cache-control", ctx.staging ? "no-store" : isHtml ? HTML_FILE : IMMUTABLE);
   headers.set("access-control-allow-origin", "*");
   headers.set("etag", obj.httpEtag);

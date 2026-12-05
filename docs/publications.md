@@ -62,7 +62,12 @@ afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging 
 afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --feature figure-tour.html  # release
 afh-findings si list
 afh-findings si verify result-claisen-chair-boat 1
+afh-findings si promote result-claisen-chair-boat 1   # copy the checked staging version to live
 ```
+
+**Releasing what you checked:** `si promote` copies a version from staging to the live site
+exactly as it is there, server-side, so nothing is uploaded twice. Prefer it to a second
+`si push` without `--staging`, above all for big SI.
 
 What `si push` does:
 - It takes every file in the folder. It skips hidden files (`.DS_Store`, `.git/`) and refuses
@@ -86,6 +91,23 @@ What `si push` does:
 
 `--feature PAGE` names one HTML page, such as an interactive figure, that the publication's page
 on this site shows live in a 16:9 frame.
+
+**One SI for several publications.** When one piece of work is split into several posts on The
+Stacks, release its SI once, under one post's slug, and name the others with
+`--also-for SLUG[=PAGE]`. Repeat the option for each page a post cites; a page can carry an
+anchor. Each of those posts' pages on this site then links to the shared SI, starting at
+the pages it cites:
+
+```bash
+afh-findings si push si/ --slug method-reaction-channel-sampling --version 1 --staging \
+  --also-for result-claisen-chair-boat=s/claisen.html \
+  --also-for result-dft-transfer=s/dft-50.html --also-for result-dft-transfer=dft/index.html
+```
+
+**Big SI.** Versions of more than 2,000 files keep their file list, with checksums, in
+`_files.jsonl.gz` instead of `_release.json`, and the site serves every object under the
+sealed version. The scan, the checksums and the upload run in parallel (`--workers`, default
+32). `si verify` then checks every file's size, and `--full` hashes them all.
 
 ## Writing SI pages
 

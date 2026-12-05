@@ -118,21 +118,36 @@ async function stacksPublications(env: Env): Promise<Publication[]> {
   });
 }
 
-/** Released SI versions in a bucket, by slug. Only prefixes are listed, never every file. */
+/** Released SI versions in a bucket, by slug, including SI another slug's release shares
+ * with it (`covers`). Only prefixes are listed, never every file. */
 export async function loadSI(bucket: R2Bucket, key: string, now = Date.now()): Promise<Map<string, SI>> {
   const immutable = key === "live"; // staging versions can be replaced
   const hit = siCaches.get(key);
   if (hit && now - hit.at < SI_TTL_MS) return hit.si;
   const slugs = await listPrefixes(bucket, "");
   const out = new Map<string, SI>();
-  await Promise.all(
-    slugs.map(async (slugPrefix) => {
-      const slug = slugPrefix.replace(/\/$/, "");
-      if (slug.startsWith("_")) return;
-      const releases = await loadReleases(bucket, slug, immutable);
-      if (releases.length) out.set(slug, { slug, releases });
-    }),
+  const entry = (slug: string): SI => {
+    let si = out.get(slug);
+    if (!si) {
+      si = { slug, releases: [], shared: [] };
+      out.set(slug, si);
+    }
+    return si;
+  };
+  const all = await Promise.all(
+    slugs
+      .map((p) => p.replace(/\/$/, ""))
+      .filter((slug) => !slug.startsWith("_"))
+      .map(async (slug) => ({ slug, releases: await loadReleases(bucket, slug, immutable) })),
   );
+  for (const { slug, releases } of all) {
+    if (releases.length) entry(slug).releases.push(...releases);
+  }
+  for (const { releases } of all) {
+    for (const r of releases) {
+      for (const c of r.covers ?? []) entry(c.slug).shared.push({ release: r, pages: c.pages });
+    }
+  }
   siCaches.set(key, { at: now, si: out });
   return out;
 }
