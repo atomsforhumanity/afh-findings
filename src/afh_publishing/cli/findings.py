@@ -11,7 +11,6 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from afh_publishing import TOOL
 from afh_publishing.cli.common import (
     SubParsers,
     confirm,
@@ -19,9 +18,8 @@ from afh_publishing.cli.common import (
     print_issues,
     require_publisher,
 )
-from afh_publishing.clock import now
 from afh_publishing.errors import PublishingError
-from afh_publishing.findings import bundle, checks, preview, publish, registry
+from afh_publishing.findings import checks, preview, publish, registry
 from afh_publishing.store import open_store
 
 
@@ -62,20 +60,13 @@ def cmd_check(args: argparse.Namespace) -> int:
             # Exactly as at publish: from a fresh copy of the files that would be published
             # (no finding.yaml, generated files added).
             with tempfile.TemporaryDirectory(prefix="afh-publishing-check-") as tmp:
-                built = bundle.build(
-                    checked.source,
-                    checked.files,
+                built = checks.build_version(
+                    checked,
+                    cfg,
                     Path(tmp) / "version",
                     finding_id="F0000",
                     version=1,
-                    published=now(),
-                    publisher=cfg.publisher,
-                    change=None,
-                    profiles={},
-                    private_code=checked.private_code,
-                    affiliation=cfg.affiliation,
-                    site_url=cfg.site_url,
-                    tool_version=TOOL,
+                    profile_state=None,
                 )
                 ok, out = checks.run_check_command(built.root, checked.source.core["check"])
             print(out)

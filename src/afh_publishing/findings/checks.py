@@ -15,7 +15,8 @@ from typing import Any
 
 import yaml
 
-from afh_publishing import privacy
+from afh_publishing import TOOL, privacy
+from afh_publishing.clock import now
 from afh_publishing.config import Config
 from afh_publishing.findings import bundle, links, profiles
 from afh_publishing.findings import manifest as mf
@@ -176,3 +177,35 @@ def summarize(issues: list[Issue]) -> dict[str, Any]:
         "errors": sum(i.level == "error" for i in issues),
         "warnings": sum(i.level == "warning" for i in issues),
     }
+
+
+def build_version(
+    checked: Checked,
+    cfg: Config,
+    out: Path,
+    *,
+    finding_id: str,
+    version: int,
+    published: str | None = None,
+    change: dict[str, str] | None = None,
+    profile_state: str | None = "passed",  # None: record no profiles
+    with_private_code: bool = True,
+) -> bundle.Built:
+    """Lay out a checked bundle as version `version` of `finding_id`, the way publish,
+    preview and `check --run-check` all do; the settings supply the rest."""
+    assert checked.source is not None, "build_version needs a bundle that passed check_bundle"
+    return bundle.build(
+        checked.source,
+        checked.files,
+        out,
+        finding_id=finding_id,
+        version=version,
+        published=published or now(),
+        publisher=cfg.publisher,
+        change=change,
+        profiles={} if profile_state is None else dict.fromkeys(checked.profiles, profile_state),
+        private_code=checked.private_code if with_private_code else [],
+        affiliation=cfg.affiliation,
+        site_url=cfg.site_url,
+        tool_version=TOOL,
+    )
