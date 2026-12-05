@@ -255,8 +255,9 @@ function siBadge(href: string | null): string {
   return href ? `<a class="si-badge" href="${esc(href)}">Interactive SI</a>` : "";
 }
 
-// Filters the featured card and the list as you type. Every searchable element carries its
-// text in data-text. [hidden] is forced in PAGE_CSS, since the list rows set display:grid.
+// Filters the list as you type; the featured "Latest" card above it stays. The list holds
+// every publication, the latest included. [hidden] is forced in PAGE_CSS, since the rows set
+// display:grid.
 const SEARCH_SCRIPT = `(()=>{const q=document.getElementById("q");if(!q)return;const items=[...document.querySelectorAll("[data-text]")];
 const none=document.getElementById("none");q.hidden=false;q.addEventListener("input",()=>{const t=q.value.trim().toLowerCase();let shown=0;
 for(const el of items){const hit=!t||el.dataset.text.includes(t);el.hidden=!hit;if(hit)shown++}none.hidden=shown>0})})();`;
@@ -284,8 +285,7 @@ export function home(catalog: Catalog, v: View, type: string | null): string {
   const feature = featured
     ? (() => {
         const r = siLink(catalog, featured.slug);
-        const text = [featured.title, featured.subtitle, featured.kind, featured.topics.join(" "), featured.contributors.map(personName).join(" ")].join(" ").toLowerCase();
-        return `<section class="featured" aria-label="Latest publication" data-text="${esc(text)}">
+        return `<section class="featured" aria-label="Latest publication">
 <div>
 <div class="label-row"><span class="kind ${kindClass(featured.kind)}">${esc(featured.kind)}</span><span>Latest · ${esc(longDate(featured.createdAt))}</span></div>
 <h2><a href="/${esc(featured.slug)}/">${esc(featured.title)}</a></h2>
@@ -301,7 +301,6 @@ ${featured.image ? figureImg(v, featured, "figure", true) : ""}
     : "";
 
   const items = shown
-    .filter((p) => p !== featured)
     .map((p) => {
       const r = siLink(catalog, p.slug);
       const text = [p.title, p.subtitle, p.kind, p.topics.join(" "), p.contributors.map(personName).join(" ")].join(" ").toLowerCase();
