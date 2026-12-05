@@ -149,7 +149,7 @@ function footer(v: View): string {
   return `<footer class="site-footer"><div class="wrap">
 <div class="cols">
 <div><a class="brand" href="https://www.afh.org">${BRAND_MARK}<span class="wordmark">Atoms for Humanity</span></a>
-<p class="tagline">Reviewed research, with the data and tools to check every number.</p></div>
+<p class="tagline">Open research, with the data and tools to check every number.</p></div>
 <div><h2>Publications</h2><ul>
 <li><a href="/">All publications</a></li>
 <li><a href="${esc(v.env.STACKS_SITE)}/organizations/${esc(v.env.STACKS_ORG)}">On The Stacks ↗</a></li>
@@ -305,7 +305,7 @@ ${figureImg(v, p, "thumb")}
   const body = `${stale}
 <section class="hero">
 <p class="eyebrow">Publications</p>
-<h1>Our research, reviewed and open</h1>
+<h1>Our research, open and freely available</h1>
 <p class="lede">Atoms for Humanity publishes on <a href="${esc(v.env.STACKS_SITE)}">The Stacks</a>, where every publication gets a DOI and open comments. Here, each one comes with its interactive supporting information: viewers, tables and the data behind every number.</p>
 </section>
 ${feature}
@@ -316,7 +316,7 @@ ${items ? `<ol class="pubs">${items}</ol>` : featured ? "" : `<p class="empty">N
 <p id="none" class="empty" hidden>Nothing matches that search.</p>
 ${drafts}`;
   return layout(v, {
-    title: active ? `${active} publications · ${SITE_NAME}` : `${SITE_NAME}: reviewed research from Atoms for Humanity`,
+    title: active ? `${active} publications · ${SITE_NAME}` : `${SITE_NAME}: open research from Atoms for Humanity`,
     description: "Atoms for Humanity's publications on The Stacks, each with its interactive supporting information.",
     path: active ? `/?type=${encodeURIComponent(active.toLowerCase())}` : "/",
     image: featured?.image?.publicUrl ?? null,
