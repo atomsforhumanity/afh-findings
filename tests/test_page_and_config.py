@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 
-from afh_findings import config, page
+from afh_publishing import config
+from afh_publishing.findings import page
 
 
 def test_inject_after_title_and_without_head():
@@ -36,7 +37,7 @@ def test_config_layers(tmp_path):
 
 
 def test_new_env_prefix_wins_and_old_still_works(tmp_path):
-    from afh_findings.config import load
+    from afh_publishing.config import load
 
     path = tmp_path / "none.toml"
     cfg = load(path, env={"AFH_FINDINGS_ACCOUNT_ID": "old", "AFH_PUBLISHING_PUBLISHER": "Ada"})
@@ -46,7 +47,7 @@ def test_new_env_prefix_wins_and_old_still_works(tmp_path):
 
 
 def test_finding_word_is_optional():
-    from afh_findings.cli import _drop_finding_word
+    from afh_publishing.cli import _drop_finding_word
 
     assert _drop_finding_word(["finding", "publish", "x"]) == ["publish", "x"]
     assert _drop_finding_word(["--store", "file:/d", "finding", "check", "x"]) == [

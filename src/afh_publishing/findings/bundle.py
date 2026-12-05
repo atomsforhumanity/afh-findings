@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from afh_findings import manifest as mf
-from afh_findings.issues import Issue, error, warning
+from afh_publishing.findings import manifest as mf
+from afh_publishing.issues import Issue, error, warning
 
 # Never published: tool and editor clutter.
 DEFAULT_EXCLUDES = [

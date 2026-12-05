@@ -19,10 +19,11 @@ from typing import Any
 
 import yaml
 
-from afh_findings import __version__, bundle, checks, registry
-from afh_findings.config import Config
-from afh_findings.issues import Issue, warning
-from afh_findings.store import PreconditionFailed, Store
+from afh_publishing import __version__
+from afh_publishing.config import Config
+from afh_publishing.findings import bundle, checks, registry
+from afh_publishing.issues import Issue, warning
+from afh_publishing.store import PreconditionFailed, Store
 
 CHANGE_TYPES = ("corrected", "expanded", "strengthened", "weakened", "revised")
 MAX_CLAIM_ATTEMPTS = 25

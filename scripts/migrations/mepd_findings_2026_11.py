@@ -369,8 +369,9 @@ def prepare(bundles: Path, yamls: Path, out: Path) -> None:
 
 
 def publish_all(out: Path, yes: bool) -> None:
-    from afh_findings import config, publish, registry
-    from afh_findings.store import open_store
+    from afh_publishing import config
+    from afh_publishing.findings import publish, registry
+    from afh_publishing.store import open_store
 
     cfg = config.load()
     cfg.publisher = "Jan Estrada Pabon"

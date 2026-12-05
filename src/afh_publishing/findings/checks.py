@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from afh_findings import bundle, links, privacy, profiles
-from afh_findings import manifest as mf
-from afh_findings.config import Config
-from afh_findings.issues import Issue, error, warning
+from afh_publishing import privacy
+from afh_publishing.config import Config
+from afh_publishing.findings import bundle, links, profiles
+from afh_publishing.findings import manifest as mf
+from afh_publishing.issues import Issue, error, warning
 
 # Text from `afh-publish finding new` that must be replaced before publishing.
 TEMPLATE_MARKERS = ("your claim as a sentence", "Your Name", "Write two or three sentences")

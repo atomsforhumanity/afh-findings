@@ -13,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from afh_findings.issues import Issue, error, warning
+from afh_publishing.issues import Issue, error, warning
 
 URL_ATTRS = {
     "a": "href",

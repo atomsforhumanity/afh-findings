@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from afh_findings.config import Config
+from afh_publishing.config import Config
 
 MULTIPART_THRESHOLD = 64 * 1024**2
 

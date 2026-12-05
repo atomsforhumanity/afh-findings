@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from afh_findings.issues import Issue, error, warning
+from afh_publishing.issues import Issue, error, warning
 
 SCAN_LIMIT = 256 * 1024**2  # uncompressed bytes per file
 MAX_REPORTS_PER_FILE = 3

@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from html.parser import HTMLParser
 
-from afh_findings import manifest as mf
-from afh_findings.issues import Issue, error
+from afh_publishing.findings import manifest as mf
+from afh_publishing.issues import Issue, error
 
 NAME = "mepd"
 NAMESPACE = "mepd"

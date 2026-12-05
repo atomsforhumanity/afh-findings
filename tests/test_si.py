@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from afh_findings import cli, si
-from afh_findings.config import Config
-from afh_findings.store import FileStore
+from afh_publishing import cli, si
+from afh_publishing.config import Config
+from afh_publishing.store import FileStore
 
 SLUG = "result-claisen-chair-boat"
 

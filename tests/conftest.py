@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from afh_findings.config import Config
-from afh_findings.store import FileStore
+from afh_publishing.config import Config
+from afh_publishing.store import FileStore
 
 FINDING_YAML = """\
 title: GPU DFT costs six times less than CPU DFT per single point on our hardware

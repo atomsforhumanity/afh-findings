@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from afh_findings import manifest as mf
-from afh_findings.issues import Issue, error
+from afh_publishing.findings import manifest as mf
+from afh_publishing.issues import Issue, error
 
 NAME = "reproducible"
 README = "reproduce/README.md"

@@ -27,8 +27,8 @@ from typing import Any
 
 import jsonschema
 
-from afh_findings import manifest as mf
-from afh_findings.issues import Issue, error
+from afh_publishing.findings import manifest as mf
+from afh_publishing.issues import Issue, error
 
 
 @dataclass
@@ -73,14 +73,14 @@ def builtin(name: str) -> Profile | None:
     if not name.replace("_", "").replace("-", "").isalnum():
         return None
     try:
-        mod = importlib.import_module(f"afh_findings.profiles.{name.replace('-', '_')}")
+        mod = importlib.import_module(f"afh_publishing.findings.profiles.{name.replace('-', '_')}")
     except ModuleNotFoundError:
         return None
     return _from_module(mod)
 
 
 def from_file(path: Path) -> Profile:
-    spec = importlib.util.spec_from_file_location(f"afh_findings_local_{path.stem}", path)
+    spec = importlib.util.spec_from_file_location(f"afh_publishing_local_{path.stem}", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load profile from {path}")
     mod = importlib.util.module_from_spec(spec)
@@ -89,12 +89,16 @@ def from_file(path: Path) -> Profile:
 
 
 def projects() -> dict[str, dict[str, Any]]:
-    text = resources.files("afh_findings").joinpath("projects.toml").read_text(encoding="utf-8")
+    text = (
+        resources.files("afh_publishing.findings.profiles")
+        .joinpath("projects.toml")
+        .read_text(encoding="utf-8")
+    )
     return tomllib.loads(text)
 
 
 def available() -> list[str]:
-    folder = resources.files("afh_findings.profiles")
+    folder = resources.files("afh_publishing.findings.profiles")
     return sorted(
         p.name[:-3]
         for p in folder.iterdir()

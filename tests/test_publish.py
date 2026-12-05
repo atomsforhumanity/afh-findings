@@ -7,8 +7,8 @@ import zipfile
 import pytest
 from conftest import FINDING_YAML, make_bundle
 
-from afh_findings import bundle, checks, publish, registry
-from afh_findings.store import FileStore, PreconditionFailed
+from afh_publishing.findings import bundle, checks, publish, registry
+from afh_publishing.store import FileStore, PreconditionFailed
 
 
 def pub(bundle_dir, cfg, store, **kw):
