@@ -46,6 +46,7 @@ function byline(contributors: Contributor[], withOrcid = false): string {
 }
 
 const PAGE_CSS = `
+[hidden]{display:none!important}
 .staging-bar{background:var(--warn-bg);color:var(--warn-fg);border-bottom:1px solid var(--warn-line);font-size:.92rem}
 .staging-bar .wrap{padding-top:.55rem;padding-bottom:.55rem}
 .kind{display:inline-flex;align-items:center;gap:.45rem;font:600 .74rem/1.4 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--kc,var(--blue))}
@@ -254,9 +255,11 @@ function siBadge(href: string | null): string {
   return href ? `<a class="si-badge" href="${esc(href)}">Interactive SI</a>` : "";
 }
 
-const SEARCH_SCRIPT = `(()=>{const q=document.getElementById("q");if(!q)return;const items=[...document.querySelectorAll("ol.pubs>li")];
+// Filters the featured card and the list as you type. Every searchable element carries its
+// text in data-text. [hidden] is forced in PAGE_CSS, since the list rows set display:grid.
+const SEARCH_SCRIPT = `(()=>{const q=document.getElementById("q");if(!q)return;const items=[...document.querySelectorAll("[data-text]")];
 const none=document.getElementById("none");q.hidden=false;q.addEventListener("input",()=>{const t=q.value.trim().toLowerCase();let shown=0;
-for(const li of items){const hit=!t||li.dataset.text.includes(t);li.hidden=!hit;if(hit)shown++}none.hidden=shown>0})})();`;
+for(const el of items){const hit=!t||el.dataset.text.includes(t);el.hidden=!hit;if(hit)shown++}none.hidden=shown>0})})();`;
 
 export function home(catalog: Catalog, v: View, type: string | null): string {
   const pubs = catalog.publications;
@@ -281,7 +284,8 @@ export function home(catalog: Catalog, v: View, type: string | null): string {
   const feature = featured
     ? (() => {
         const r = siLink(catalog, featured.slug);
-        return `<section class="featured" aria-label="Latest publication">
+        const text = [featured.title, featured.subtitle, featured.kind, featured.topics.join(" "), featured.contributors.map(personName).join(" ")].join(" ").toLowerCase();
+        return `<section class="featured" aria-label="Latest publication" data-text="${esc(text)}">
 <div>
 <div class="label-row"><span class="kind ${kindClass(featured.kind)}">${esc(featured.kind)}</span><span>Latest · ${esc(longDate(featured.createdAt))}</span></div>
 <h2><a href="/${esc(featured.slug)}/">${esc(featured.title)}</a></h2>
