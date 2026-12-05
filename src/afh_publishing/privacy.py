@@ -18,9 +18,10 @@ import re
 import socket
 import tarfile
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from afh_publishing.issues import Issue, error, warning
 
@@ -80,7 +81,10 @@ def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
     hosts = [h for h in internal_hosts if h]
     with contextlib.suppress(OSError):
         hosts.append(socket.gethostname().split(".")[0])
-    user = getpass.getuser()
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):  # no login name (some containers)
+        user = ""
     if len(user) > 3 and user not in {"user", "root", "admin", "runner"}:
         hosts.append(user)
     hosts = sorted({h for h in hosts if len(h) > 2}, key=len, reverse=True)
@@ -90,6 +94,14 @@ def patterns(internal_hosts: list[str], strict: bool = False) -> list[Pattern]:
             Pattern("internal name", re.compile(rf"(?<![\w-])(?:{joined})(?![\w-])", re.I), True)
         )
     return pats
+
+
+def _inflate(opener: Callable[[io.BytesIO], Any], raw: bytes) -> bytes:
+    """Up to SCAN_LIMIT bytes of a compressed file, so a small archive can't expand into
+    gigabytes in memory. Anything past the limit isn't scanned."""
+    with opener(io.BytesIO(raw)) as fh:
+        data: bytes = fh.read(SCAN_LIMIT)
+        return data
 
 
 def _texts(name: str, raw: bytes, depth: int = 0) -> Iterator[tuple[str, str]]:
@@ -111,13 +123,15 @@ def _texts(name: str, raw: bytes, depth: int = 0) -> Iterator[tuple[str, str]]:
                         yield from _texts(f"{name}!{info.filename}", zf.read(info), depth + 1)
             return
         if lower.endswith(".gz"):
-            yield from _texts(name[:-3], gzip.decompress(raw), depth + 1)
+            yield from _texts(
+                name[:-3], _inflate(lambda b: gzip.GzipFile(fileobj=b), raw), depth + 1
+            )
             return
         if lower.endswith(".xz"):
-            yield from _texts(name[:-3], lzma.decompress(raw), depth + 1)
+            yield from _texts(name[:-3], _inflate(lzma.LZMAFile, raw), depth + 1)
             return
         if lower.endswith(".bz2"):
-            yield from _texts(name[:-4], bz2.decompress(raw), depth + 1)
+            yield from _texts(name[:-4], _inflate(bz2.BZ2File, raw), depth + 1)
             return
     except (OSError, EOFError, lzma.LZMAError, tarfile.TarError, zipfile.BadZipFile):
         return
