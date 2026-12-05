@@ -8,7 +8,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "npm run embed && npm run fixture && tsc --noEmit",
     "test": "vitest run && vitest run -c vitest.publications.config.ts",
-    "fixture": "uv run --project .. python ../scripts/make_worker_fixture.py test/fixtures/bucket.json",
+    "fixture": "uv run --project .. python ../scripts/make_worker_fixture.py test/fixtures/bucket.json && uv run --project .. python ../scripts/make_si_fixture.py test/fixtures/si-bucket.json",
     "test:publications": "vitest run -c vitest.publications.config.ts",
     "deploy:publications": "wrangler deploy -c wrangler.publications.jsonc",
     "dev:publications": "wrangler dev -c wrangler.publications.jsonc"
