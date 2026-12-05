@@ -110,6 +110,14 @@ describe("finding pages", () => {
     expect(body.indexOf("citation_title")).toBeGreaterThan(body.indexOf("</title>"));
   });
 
+  it("sends no stale Content-Length on pages it adds a <head> to", async () => {
+    const res = await get("/F0001/v2/");
+    const body = await res.text();
+    const length = res.headers.get("content-length");
+    expect(length === null || Number(length) === new TextEncoder().encode(body).length).toBe(true);
+    expect(body).toContain('rel="canonical"');
+  });
+
   it("serves versioned files as immutable and latest ones briefly", async () => {
     const pinned = await get("/F0001/v2/data/results.csv");
     expect(pinned.status).toBe(200);
