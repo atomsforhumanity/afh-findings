@@ -14,18 +14,19 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from afh_findings import __version__, bundle, checks, page, registry
-from afh_findings.config import Config
+from afh_publishing import __version__
+from afh_publishing.config import Config
+from afh_publishing.findings import bundle, checks, page, registry
 
 
 def static_file(rel: str) -> bytes | None:
     """A file from static/ (bar.js, fonts.css, fonts/...), packaged or from the repo."""
     if ".." in rel.split("/"):
         return None
-    packaged = resources.files("afh_findings").joinpath("static", *rel.split("/"))
+    packaged = resources.files("afh_publishing").joinpath("static", *rel.split("/"))
     if packaged.is_file():
         return packaged.read_bytes()
-    repo = Path(__file__).resolve().parents[2] / "static" / rel
+    repo = Path(__file__).resolve().parents[3] / "static" / rel
     return repo.read_bytes() if repo.is_file() else None
 
 

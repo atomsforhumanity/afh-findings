@@ -4,7 +4,7 @@ from pathlib import Path
 
 from conftest import FINDING_YAML, PAGE, make_bundle
 
-from afh_findings import checks
+from afh_publishing.findings import checks
 
 
 def codes(checked: checks.Checked, level: str = "error") -> set[str]:
@@ -149,7 +149,7 @@ def test_mepd_profile_passes_when_followed(tmp_path, cfg):
 def test_local_profile_file(tmp_path, cfg, bundle_dir):
     rules = tmp_path / "rules.py"
     rules.write_text(
-        "from afh_findings.issues import error\nNAME='strict'\n"
+        "from afh_publishing.issues import error\nNAME='strict'\n"
         "def check(source, files):\n    return [error('strict', 'no')]\n"
     )
     checked = checks.check_bundle(bundle_dir, cfg, profile_files=[Path(rules)], network=False)

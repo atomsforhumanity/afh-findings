@@ -35,11 +35,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from afh_findings import __version__, privacy
-from afh_findings.config import Config
-from afh_findings.issues import Issue, error, warning
-from afh_findings.registry import now
-from afh_findings.store import PreconditionFailed, Store, open_bucket
+from afh_publishing import __version__, privacy
+from afh_publishing.config import Config
+from afh_publishing.findings.registry import now
+from afh_publishing.issues import Issue, error, warning
+from afh_publishing.store import PreconditionFailed, Store, open_bucket
 
 RELEASE = "_release.json"
 FILES_LIST = "_files.jsonl.gz"

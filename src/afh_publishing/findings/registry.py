@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from afh_findings.store import PreconditionFailed, Store
+from afh_publishing.store import PreconditionFailed, Store
 
 INDEX_KEY = "_registry/index.json"
 MANIFEST_KEY = re.compile(r"^(F\d{4})/v(\d+)/finding\.json$")

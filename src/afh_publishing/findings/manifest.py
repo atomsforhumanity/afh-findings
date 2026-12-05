@@ -11,7 +11,7 @@ from typing import Any
 import jsonschema
 import yaml
 
-from afh_findings.issues import Issue, error, warning
+from afh_publishing.issues import Issue, error, warning
 
 SOURCE_NAME = "finding.yaml"
 DEFAULT_ENTRY = "index.html"
@@ -20,7 +20,7 @@ ID_PATTERN = r"F\d{4}"
 
 
 def schema() -> dict[str, Any]:
-    text = resources.files("afh_findings").joinpath("schema/finding.schema.json")
+    text = resources.files("afh_publishing.findings").joinpath("schema/finding.schema.json")
     return json.loads(text.read_text(encoding="utf-8"))
 
 

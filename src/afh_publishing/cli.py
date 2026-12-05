@@ -15,9 +15,10 @@ import tempfile
 from importlib import resources
 from pathlib import Path
 
-from afh_findings import __version__, bundle, checks, config, preview, publish, registry, si
-from afh_findings.issues import Issue
-from afh_findings.store import open_store
+from afh_publishing import __version__, config, si
+from afh_publishing.findings import bundle, checks, preview, publish, registry
+from afh_publishing.issues import Issue
+from afh_publishing.store import open_store
 
 
 def _print_issues(issues: list[Issue]) -> None:
@@ -39,7 +40,7 @@ def cmd_new(args: argparse.Namespace) -> int:
     if target.exists() and any(target.iterdir()):
         print(f"{target} exists and is not empty", file=sys.stderr)
         return 1
-    template = resources.files("afh_findings").joinpath("templates/basic")
+    template = resources.files("afh_publishing.findings").joinpath("templates/basic")
     target.mkdir(parents=True, exist_ok=True)
     for item in template.iterdir():
         if item.is_file():

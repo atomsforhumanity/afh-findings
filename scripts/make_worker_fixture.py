@@ -13,9 +13,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from afh_findings import publish
-from afh_findings.config import Config
-from afh_findings.store import FileStore
+from afh_publishing.config import Config
+from afh_publishing.findings import publish
+from afh_publishing.store import FileStore
 
 YAML = """\
 title: {title}
