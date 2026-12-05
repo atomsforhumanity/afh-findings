@@ -3,7 +3,7 @@
 // Everything is rendered on the server; the only script is the list's search box and the
 // citation copy buttons, and the pages work without them.
 
-import { BRAND_MARK, CSS, esc, formatBytes } from "../html";
+import { BRAND_MARK, CSS, esc, formatBytes } from "../shared/html";
 import { KINDS } from "./catalog";
 import type { Catalog, Contributor, Env, Publication, Release, SharedSI } from "./types";
 

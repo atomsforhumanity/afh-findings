@@ -9,7 +9,7 @@
 // Only versions listed in the registry are served, so a half-finished upload is never
 // visible. Withdrawn findings answer 410 everywhere.
 
-import { STATIC_FILES } from "./generated/static";
+import { STATIC_FILES } from "../generated/static";
 import { atom, csv, publicIndex, sitemap } from "./feeds";
 import { headHtml, injectHead, pageMeta } from "./meta";
 import * as pages from "./pages";

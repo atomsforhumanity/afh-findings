@@ -1,7 +1,7 @@
 // The site's own pages: the list of findings, About, a finding's files & history page,
 // folder listings, the withdrawn notice and 404. Styled to match afh.org (see html.ts).
 
-import { REPO_URL, authorList, day, esc, formatBytes, layout } from "./html";
+import { REPO_URL, authorList, day, esc, formatBytes, layout } from "../shared/html";
 import type { FindingEntry, Index, Manifest } from "./types";
 
 const SITE_NAME = "AFH Findings";
