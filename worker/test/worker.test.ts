@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import bucket from "./fixtures/bucket.json";
-import worker, { resetCaches } from "../src/index";
+import worker, { resetCaches } from "../src/findings/index";
 
 const SITE = "https://findings.afh.org";
 const testEnv = { ...env, SITE_URL: SITE, FEEDBACK_URL: "mailto:findings@example.org" };
@@ -114,7 +114,7 @@ describe("finding pages", () => {
     const pinned = await get("/F0001/v2/data/results.csv");
     expect(pinned.status).toBe(200);
     expect(pinned.headers.get("cache-control")).toContain("immutable");
-    expect(pinned.headers.get("content-type")).toContain("text/plain");
+    expect(pinned.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(await pinned.text()).toContain("molecule,cpu_s,gpu_s");
     const latest = await get("/F0001/data/results.csv");
     expect(latest.headers.get("cache-control")).toBe("public, max-age=60");
