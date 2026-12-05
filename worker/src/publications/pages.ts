@@ -3,7 +3,8 @@
 // Everything is rendered on the server; the only script is the list's search box and the
 // citation copy buttons, and the pages work without them.
 
-import { BRAND_MARK, CSS, esc, formatBytes } from "../shared/html";
+import { encodePath } from "../shared/http";
+import { BRAND_MARK, CSS, esc, formatBytes, safeHref } from "../shared/html";
 import { KINDS } from "./catalog";
 import type { Catalog, Contributor, Env, Publication, Release, SharedSI } from "./types";
 
@@ -208,6 +209,12 @@ ${opts.script ? `<script>${opts.script}</script>` : ""}
 
 const siHref = (r: Release) => `/${r.slug}/v${r.version}/`;
 
+/** A page within an SI version, with an optional #anchor: the path encoded, the anchor kept. */
+function pageHref(page: string): string {
+  const [path, anchor] = page.split("#", 2);
+  return encodePath(path) + (anchor === undefined ? "" : `#${encodeURIComponent(anchor)}`);
+}
+
 /** Where a publication's SI starts: its own latest version, or the first page it cites in
  * an SI it shares with other publications. */
 function siLink(catalog: Catalog, slug: string): string | null {
@@ -217,7 +224,7 @@ function siLink(catalog: Catalog, slug: string): string | null {
   const shared = si?.shared ?? [];
   if (!shared.length) return null;
   const s = shared[shared.length - 1];
-  return `${siHref(s.release)}${s.pages[0] ?? ""}`;
+  return `${siHref(s.release)}${pageHref(s.pages[0] ?? "")}`;
 }
 
 const pageTitle = (r: Release, page: string): string => {
@@ -382,7 +389,7 @@ function siSection(slug: string, releases: Release[], shared: SharedSI[], pub: P
   const titleOf = (sl: string) => catalog.publications.find((p) => p.slug === sl)?.title ?? sl;
   const sharedBlocks = [...shared].reverse().map(({ release: r, pages }) => {
     const items = (pages.length ? pages : [r.entry ?? ""])
-      .map((page) => `<li><a href="${siHref(r)}${esc(page)}">${esc(page ? pageTitle(r, page) : "Contents")}</a> <span class="muted mono">${esc(page || "index.html")}</span></li>`)
+      .map((page) => `<li><a href="${siHref(r)}${esc(pageHref(page))}">${esc(page ? pageTitle(r, page) : "Contents")}</a> <span class="muted mono">${esc(page || "index.html")}</span></li>`)
       .join("");
     const others = (r.covers ?? []).filter((c) => c.slug !== slug).map((c) => c.slug);
     return `<div class="si-version">
@@ -400,21 +407,21 @@ function siSection(slug: string, releases: Release[], shared: SharedSI[], pub: P
     const pages = startPages(r);
     const listed = pages.length
       ? `<ul class="pages">${pages
-          .map((f) => `<li><a href="${siHref(r)}${esc(f.path)}">${esc(f.title ? f.title.split(" · ")[0] : f.path)}</a> <span class="muted mono">${esc(f.path)}</span></li>`)
+          .map((f) => `<li><a href="${siHref(r)}${esc(encodePath(f.path))}">${esc(f.title ? f.title.split(" · ")[0] : f.path)}</a> <span class="muted mono">${esc(f.path)}</span></li>`)
           .join("")}</ul>`
       : "";
     const goes = sv
       ? `Goes with version ${r.version} of the publication${sv.doi ? ` (<a class="mono" href="${esc(doiUrl(sv.doi))}">doi:${esc(sv.doi)}</a>)` : ""}.`
-      : pub
+      : pub?.detailsKnown
         ? `For version ${r.version} of the publication, not yet released on The Stacks.`
-        : "";
+        : `For version ${r.version} of the publication.`;
     const covers = (r.covers ?? []).length
       ? `<p class="muted">Also the SI of: ${(r.covers ?? []).map((c) => `<a href="/${esc(c.slug)}/">${esc(titleOf(c.slug))}</a>`).join(" · ")}.</p>`
       : "";
     const n = fileCount(r);
     const fileList = r.files
       ? `<details><summary>All files and checksums</summary><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${r.files
-          .map((f) => `<tr><td><a href="${siHref(r)}${esc(f.path)}">${esc(f.path)}</a></td><td>${esc(formatBytes(f.size))}</td><td class="mono">${esc(f.sha256.slice(0, 12))}…</td></tr>`)
+          .map((f) => `<tr><td><a href="${siHref(r)}${esc(encodePath(f.path))}">${esc(f.path)}</a></td><td>${esc(formatBytes(f.size))}</td><td class="mono">${esc(f.sha256.slice(0, 12))}…</td></tr>`)
           .join("")}</tbody></table></div>
 <p class="muted">Full list with checksums: <a href="${siHref(r)}_release.json">_release.json</a></p></details>`
       : `<p class="muted">Every file with its size and SHA-256: <a href="${siHref(r)}${esc(r.files_list ?? "_files.jsonl.gz")}">${esc(r.files_list ?? "_files.jsonl.gz")}</a> (one JSON line per file).</p>`;
@@ -440,7 +447,7 @@ export function publication(pub: Publication | null, slug: string, releases: Rel
   const featureBlock = feature?.feature
     ? (() => {
         const title = pageTitle(feature, feature.feature);
-        const src = `${siHref(feature)}${feature.feature}`;
+        const src = `${siHref(feature)}${encodePath(feature.feature)}`;
         return `<figure class="interactive">
 <div class="frame"><iframe src="${esc(src)}" title="${esc(title)}" loading="lazy" allowfullscreen></iframe></div>
 <figcaption><span>Interactive figure from SI version ${feature.version}: ${esc(title)}</span><a href="${esc(src)}">Open full screen ↗</a></figcaption>
@@ -471,7 +478,7 @@ ${siSection(slug, releases, shared, null, catalog, v)}`;
     : `<div>Version ${pub.latestVersion}</div>`;
   const assets = pub.linkedAssets.length
     ? `<dt>Linked on The Stacks</dt><dd>${pub.linkedAssets
-        .map((a) => `<div><a href="${esc(a.url)}">${esc(a.name || a.type || a.url)}</a>${a.type ? ` <span class="muted">(${esc(a.type)})</span>` : ""}</div>`)
+        .map((a) => `<div><a href="${esc(safeHref(a.url))}">${esc(a.name || a.type || a.url)}</a>${a.type ? ` <span class="muted">(${esc(a.type)})</span>` : ""}</div>`)
         .join("")}</dd>`
     : "";
 
@@ -530,7 +537,7 @@ export function listing(release: Release, dir: string, entries: ListEntry[], pub
     .sort((x, y) => Number(y.isDir) - Number(x.isDir) || x.name.localeCompare(y.name))
     .map(
       (e) =>
-        `<tr><td><a href="${esc(base + e.name)}${e.isDir ? "/" : ""}">${esc(e.name)}${e.isDir ? "/" : ""}</a>${e.title ? ` <span class="muted">${esc(e.title)}</span>` : ""}</td><td>${e.size === null ? "" : esc(formatBytes(e.size))}</td></tr>`,
+        `<tr><td><a href="${esc(base + encodeURIComponent(e.name))}${e.isDir ? "/" : ""}">${esc(e.name)}${e.isDir ? "/" : ""}</a>${e.title ? ` <span class="muted">${esc(e.title)}</span>` : ""}</td><td>${e.size === null ? "" : esc(formatBytes(e.size))}</td></tr>`,
     )
     .join("");
   const title = pub?.title ?? release.slug;
@@ -556,7 +563,7 @@ export function catalogJson(catalog: Catalog, v: View): unknown {
       version: r.version,
       url: `${v.site}${siHref(r)}`,
       released: r.released,
-      feature: r.feature ? `${v.site}${siHref(r)}${r.feature}` : null,
+      feature: r.feature ? `${v.site}${siHref(r)}${encodePath(r.feature)}` : null,
       files: fileCount(r),
       bytes: totalBytes(r),
     }));
@@ -565,7 +572,7 @@ export function catalogJson(catalog: Catalog, v: View): unknown {
       hosted_by: r.slug,
       version: r.version,
       url: `${v.site}${siHref(r)}`,
-      pages: pages.map((page) => `${v.site}${siHref(r)}${page}`),
+      pages: pages.map((page) => `${v.site}${siHref(r)}${pageHref(page)}`),
     }));
   return {
     schema: "afh-publications-index/1",

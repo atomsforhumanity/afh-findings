@@ -67,6 +67,8 @@ const details: Record<string, unknown> = {
   "dataset-reaction-qm-gxtb-reference-ts": { publication: { license: "CC0", versions: [], mediaAssets: [], linkedAssets: [] } },
 };
 
+const originalDetails = structuredClone(details);
+
 let stacksUp = true;
 let stacksCalls = 0;
 const realFetch = globalThis.fetch;
@@ -141,6 +143,8 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  for (const k of Object.keys(details)) delete details[k];
+  Object.assign(details, structuredClone(originalDetails));
   stacksUp = true;
   stacksCalls = 0;
   resetCatalog();
@@ -351,8 +355,62 @@ describe("old addresses", () => {
     // stacks/ wasn't moved, and other paths aren't ours: both go on to the old origin.
     globalThis.fetch = vi.fn(async () => new Response("origin")) as typeof fetch;
     expect(await (await get("https://public.afh.org/mepd-channels/stacks/x.md")).text()).toBe("origin");
+    expect(await (await get("https://public.afh.org/mepd-channels/stacks")).text()).toBe("origin");
     expect(await (await get("https://public.afh.org/mepd-channelsX/")).text()).toBe("origin");
     expect(await (await get("https://public.afh.org/mepd-channels/", { method: "POST" })).text()).toBe("origin");
+  });
+});
+
+describe("review fixes", () => {
+  it("ignores a malformed or mismatched _release.json instead of failing every page", async () => {
+    await env.LIVE.put("result-broken-si/v1/_release.json", "{not json");
+    await env.LIVE.put("result-broken-si/v1/a.csv", "a\n");
+    // A release that names another slug must not serve that slug's files from this address.
+    await env.LIVE.put("result-mismatch/v2/_release.json", JSON.stringify({ schema: "afh-publications-release/1", slug: SLUG, version: 1, site: "live", released: "2026-12-05T10:00:00Z", files: [{ path: "data/barriers.csv", size: 1, sha256: "x", type: "text/csv" }] }));
+    expect((await get(`${LIVE}/`)).status).toBe(200);
+    expect((await get(`${LIVE}/${SLUG}/`)).status).toBe(200);
+    expect((await get(`${LIVE}/result-broken-si/v1/a.csv`)).status).toBe(404);
+    expect((await get(`${LIVE}/result-mismatch/v2/data/barriers.csv`)).status).toBe(404);
+    // A live release on the staging host (or the reverse) is ignored too.
+    await env.STAGING.put("result-wrong-site/v1/_release.json", JSON.stringify({ schema: "afh-publications-release/1", slug: "result-wrong-site", version: 1, site: "live", released: "2026-12-05T10:00:00Z", files: [] }));
+    expect((await get(`${STAGING}/result-wrong-site/v1/`)).status).toBe(404);
+  });
+
+  it("links only to safe schemes and encodes file names", async () => {
+    details["method-reaction-channel-sampling"] = {
+      publication: { ...(details["method-reaction-channel-sampling"] as { publication: object }).publication, linkedAssets: [{ type: "Code", url: "javascript:alert(1)", name: "evil" }] },
+    };
+    const body = await (await get(`${LIVE}/${SLUG}/`)).text();
+    expect(body).not.toContain("javascript:");
+    expect(body).toContain('<a href="#">evil</a>');
+    await env.LIVE.put("result-odd-names/v1/100% done#1.csv", "x\n", { httpMetadata: { contentType: "text/csv; charset=utf-8" } });
+    await env.LIVE.put("result-odd-names/v1/_release.json", JSON.stringify({ schema: "afh-publications-release/1", slug: "result-odd-names", version: 1, site: "live", released: "2026-12-05T10:00:00Z", entry: null, files: [{ path: "100% done#1.csv", size: 2, sha256: "0".repeat(64), type: "text/csv; charset=utf-8" }] }));
+    const listing = await (await get(`${LIVE}/result-odd-names/v1/`)).text();
+    expect(listing).toContain('href="/result-odd-names/v1/100%25%20done%231.csv"');
+    expect((await get(`${LIVE}/result-odd-names/v1/100%25%20done%231.csv`)).status).toBe(200);
+  });
+
+  it("answers conditional and range requests by the book", async () => {
+    const url = `${LIVE}/${SLUG}/v1/data/barriers.csv`;
+    const etag = (await get(url)).headers.get("etag")!;
+    expect((await get(url, { headers: { "if-none-match": etag } })).status).toBe(304);
+    expect((await get(url, { headers: { "if-match": '"nope"' } })).status).toBe(412);
+    const suffix = await get(url, { headers: { range: "bytes=-5" } });
+    expect(suffix.status).toBe(206);
+    expect(await suffix.text()).toBe("35.4\n");
+    expect((await get(url, { headers: { range: "bytes=9999-" } })).status).toBe(416);
+    const several = await get(url, { headers: { range: "bytes=0-1,4-5" } });
+    expect(several.status).toBe(200); // several ranges: the whole file, as RFC 9110 allows
+    const head = await get(`${LIVE}/${SLUG}/`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+  });
+
+  it("doesn't claim a version is unreleased when The Stacks' record for the post is missing", async () => {
+    delete details["method-reaction-channel-sampling"];
+    const body = await (await get(`${LIVE}/${SLUG}/`)).text();
+    expect(body).not.toContain("not yet released on The Stacks");
+    expect(body).toContain("For version 1 of the publication.");
   });
 });
 

@@ -2,7 +2,7 @@
 // released in this site's bucket. Rebuilt at most every few minutes per isolate; when The
 // Stacks doesn't answer, the last good list is kept.
 
-import type { Catalog, Contributor, Env, LinkedAsset, MediaAsset, Publication, Release, SI, StacksVersion } from "./types";
+import type { SiteName, Catalog, Contributor, Env, LinkedAsset, MediaAsset, Publication, Release, SI, StacksVersion } from "./types";
 
 const TTL_MS = 5 * 60_000;
 const SI_TTL_MS = 30_000;
@@ -57,7 +57,8 @@ interface PubDetail {
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
     headers: { accept: "application/json", "user-agent": "publications.afh.org" },
-    cf: { cacheTtl: 120, cacheEverything: true },
+    // Cache The Stacks' answers briefly, but never its errors.
+    cf: { cacheTtlByStatus: { "200-299": 120, "400-599": 0 }, cacheEverything: true },
   });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return (await res.json()) as T;
@@ -114,14 +115,14 @@ async function stacksPublications(env: Env): Promise<Publication[]> {
       linkedAssets: d?.linkedAssets ?? [],
       numComments: p.numComments ?? 0,
       stats: d?.stats ?? null,
+      detailsKnown: d !== undefined,
     };
   });
 }
 
 /** Released SI versions in a bucket, by slug, including SI another slug's release shares
  * with it (`covers`). Only prefixes are listed, never every file. */
-export async function loadSI(bucket: R2Bucket, key: string, now = Date.now()): Promise<Map<string, SI>> {
-  const immutable = key === "live"; // staging versions can be replaced
+export async function loadSI(bucket: R2Bucket, key: SiteName, now = Date.now()): Promise<Map<string, SI>> {
   const hit = siCaches.get(key);
   if (hit && now - hit.at < SI_TTL_MS) return hit.si;
   const slugs = await listPrefixes(bucket, "");
@@ -138,7 +139,7 @@ export async function loadSI(bucket: R2Bucket, key: string, now = Date.now()): P
     slugs
       .map((p) => p.replace(/\/$/, ""))
       .filter((slug) => !slug.startsWith("_"))
-      .map(async (slug) => ({ slug, releases: await loadReleases(bucket, slug, immutable) })),
+      .map(async (slug) => ({ slug, releases: await loadReleases(bucket, slug, key) })),
   );
   for (const { slug, releases } of all) {
     if (releases.length) entry(slug).releases.push(...releases);
@@ -152,18 +153,28 @@ export async function loadSI(bucket: R2Bucket, key: string, now = Date.now()): P
   return out;
 }
 
-export async function loadReleases(bucket: R2Bucket, slug: string, immutable: boolean): Promise<Release[]> {
+export async function loadReleases(bucket: R2Bucket, slug: string, site: SiteName): Promise<Release[]> {
   const versions = (await listPrefixes(bucket, `${slug}/`))
     .map((p) => /^[^/]+\/v(\d+)\/$/.exec(p))
     .filter((m): m is RegExpExecArray => m !== null)
     .map((m) => Number(m[1]));
-  const releases = await Promise.all(versions.map((v) => loadRelease(bucket, slug, v, immutable)));
+  const releases = await Promise.all(versions.map((v) => loadRelease(bucket, slug, v, site)));
   return releases.filter((r): r is Release => r !== null).sort((a, b) => a.version - b.version);
 }
 
 const releaseCache = new Map<string, Release>();
 
-export async function loadRelease(bucket: R2Bucket, slug: string, version: number, immutable: boolean): Promise<Release | null> {
+/** True when a parsed _release.json has the shape the site relies on and names the slug,
+ * version and site it is stored under. Anything else is ignored, never served. */
+export function isRelease(x: unknown, slug: string, version: number, site: SiteName): x is Release {
+  if (typeof x !== "object" || x === null) return false;
+  const r = x as Partial<Release>;
+  const files = r.files === undefined || (Array.isArray(r.files) && r.files.every((f) => typeof f?.path === "string" && typeof f.size === "number"));
+  return r.slug === slug && r.version === version && r.site === site && typeof r.released === "string" && files && (r.files !== undefined || typeof r.files_list === "string");
+}
+
+export async function loadRelease(bucket: R2Bucket, slug: string, version: number, site: SiteName): Promise<Release | null> {
+  const immutable = site === "live"; // staging versions can be replaced
   const key = `${slug}/v${version}/_release.json`;
   if (immutable) {
     const hit = releaseCache.get(key);
@@ -171,7 +182,17 @@ export async function loadRelease(bucket: R2Bucket, slug: string, version: numbe
   }
   const obj = await bucket.get(key);
   if (!obj) return null;
-  const release = (await obj.json()) as Release;
+  let release: unknown;
+  try {
+    release = await obj.json();
+  } catch {
+    console.warn(`${key}: not JSON; ignored`);
+    return null;
+  }
+  if (!isRelease(release, slug, version, site)) {
+    console.warn(`${key}: not a release for ${slug} v${version} on ${site}; ignored`);
+    return null;
+  }
   if (immutable) {
     if (releaseCache.size > 1000) releaseCache.clear();
     releaseCache.set(key, release);

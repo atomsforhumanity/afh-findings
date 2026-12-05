@@ -16,7 +16,8 @@ export function redirectFor(url: URL, rules: Redirect[]): string | null {
     if (here === r.from.replace(/\/$/, "")) return r.to + url.search;
     if (!here.startsWith(r.from)) continue;
     const rest = here.slice(r.from.length);
-    if (r.except?.some((e) => rest.startsWith(e))) return null;
+    // "stacks/" also covers "stacks" itself.
+    if (r.except?.some((e) => rest.startsWith(e) || rest === e.replace(/\/$/, ""))) return null;
     return r.to + rest + url.search;
   }
   return null;

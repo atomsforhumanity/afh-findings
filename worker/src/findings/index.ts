@@ -9,7 +9,7 @@
 // Only versions listed in the registry are served, so a half-finished upload is never
 // visible. Withdrawn findings answer 410 everywhere.
 
-import { STATIC_FILES } from "../generated/static";
+import { CACHE, decodePath, forMethod, hasDotSegment, methodNotAllowed, respond as send, serveObject, serveStatic, serverError } from "../shared/http";
 import { atom, csv, publicIndex, sitemap } from "./feeds";
 import { headHtml, injectHead, pageMeta } from "./meta";
 import * as pages from "./pages";
@@ -18,11 +18,6 @@ import type { Env, FindingEntry, Index, Manifest } from "./types";
 const INDEX_KEY = "_registry/index.json";
 const INDEX_TTL_MS = 15_000;
 const SHORT = "public, max-age=60";
-const IMMUTABLE = "public, max-age=31536000, immutable";
-const BASE_HEADERS: Record<string, string> = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "strict-origin-when-cross-origin",
-};
 
 let indexCache: { index: Index; at: number } | null = null;
 const manifestCache = new Map<string, Manifest>();
@@ -53,63 +48,28 @@ async function loadManifest(env: Env, id: string, version: number): Promise<Mani
   return manifest;
 }
 
-function respond(body: BodyInit | null, status: number, type: string, cache = SHORT, extra: Record<string, string> = {}): Response {
-  return new Response(body, { status, headers: { ...BASE_HEADERS, "content-type": type, "cache-control": cache, ...extra } });
-}
-
+const respond = (body: BodyInit | null, status: number, type: string, cache = SHORT, headers: Record<string, string> = {}) =>
+  send(body, status, type, { cache, headers });
 const html = (body: string, status = 200) => respond(body, status, "text/html; charset=utf-8");
 const redirect = (to: string, status = 301) => respond(null, status, "text/plain", SHORT, { location: to });
-const notFound = () => respond(pages.notFound(), 404, "text/html; charset=utf-8");
-
-function headOnly(req: Request, res: Response): Response {
-  return req.method === "HEAD" ? new Response(null, { status: res.status, headers: res.headers }) : res;
-}
-
-const decoded = new Map<string, Uint8Array>();
-
-// bar.js, fonts.css, the font files and their licenses, and the favicon, built into the Worker
-// from ../static by scripts/embed-static.mjs.
-function serveStatic(rel: string): Response {
-  const file = STATIC_FILES[rel];
-  if (!file) return notFound();
-  let body: BodyInit;
-  if (file.base64 !== undefined) {
-    let bytes = decoded.get(rel);
-    if (!bytes) {
-      bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
-      decoded.set(rel, bytes);
-    }
-    body = bytes;
-  } else {
-    body = file.text ?? "";
-  }
-  // Font files are named by family and never change in place; the rest can change on deploy.
-  const cache = rel.endsWith(".woff2") ? IMMUTABLE : "public, max-age=3600";
-  return respond(body, 200, file.type, cache);
-}
+const notFound = () => respond(pages.notFound(), 404, "text/html; charset=utf-8", CACHE.notFound);
+const staticFile = (rel: string) => serveStatic(rel) ?? notFound();
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      return respond("Method not allowed", 405, "text/plain", SHORT, { allow: "GET, HEAD" });
-    }
+    if (req.method !== "GET" && req.method !== "HEAD") return methodNotAllowed();
     try {
-      return headOnly(req, await route(req, env));
+      return forMethod(req, await route(req, env));
     } catch (err) {
-      console.error(err);
-      return respond("Something went wrong. Please try again.", 500, "text/plain; charset=utf-8", "no-store");
+      return serverError(err);
     }
   },
 } satisfies ExportedHandler<Env>;
 
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  let path: string;
-  try {
-    path = decodeURIComponent(url.pathname);
-  } catch {
-    return notFound();
-  }
+  const path = decodePath(url);
+  if (path === null) return notFound();
   const site = env.SITE_URL.replace(/\/$/, "");
   switch (path) {
     case "/":
@@ -130,15 +90,15 @@ async function route(req: Request, env: Env): Promise<Response> {
     case "/robots.txt":
       return respond(`User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`, 200, "text/plain; charset=utf-8");
     case "/favicon.ico":
-      return serveStatic("favicon.svg");
+      return staticFile("favicon.svg");
   }
-  if (path.startsWith("/_static/")) return serveStatic(path.slice("/_static/".length));
+  if (path.startsWith("/_static/")) return staticFile(path.slice("/_static/".length));
 
   const m = /^\/(F\d{4})(\/.*)?$/.exec(path);
   if (!m) return notFound();
   const [, id, rest] = m;
   if (rest === undefined) return redirect(`/${id}/${url.search}`);
-  if (/(^|\/)\.\.?(\/|$)/.test(rest)) return notFound();
+  if (hasDotSegment(rest)) return notFound();
 
   const index = await loadIndex(env);
   const finding = index.findings[id];
@@ -197,27 +157,15 @@ async function serveVersion(
 
   const key = `${finding.id}/v${version}/${rel}`;
   const isHtml = /\.html?$/i.test(rel);
-  const range = req.headers.has("range") && !isHtml ? req.headers : undefined;
-  const obj = await env.FINDINGS.get(key, isHtml ? {} : { onlyIf: req.headers, range });
-  if (obj === null) return notFound();
-
-  const headers = new Headers(BASE_HEADERS);
-  obj.writeHttpMetadata(headers);
-  headers.set("cache-control", pinned && !isHtml ? IMMUTABLE : SHORT);
-  if (!isHtml) headers.set("etag", obj.httpEtag);
-  if (!("body" in obj)) return new Response(null, { status: 304, headers });
-
-  if (isHtml) {
-    if (!headers.get("content-type")) headers.set("content-type", "text/html; charset=utf-8");
-    return injectHead(new Response(obj.body, { status: 200, headers }), headHtml(meta, site, canonicalFor(rel === manifest.entry ? "" : rel)));
-  }
-  if (range && obj.range && "offset" in obj.range) {
-    const offset = obj.range.offset ?? 0;
-    const length = obj.range.length ?? obj.size - offset;
-    headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
-    headers.set("content-length", String(length));
-    return new Response(obj.body, { status: 206, headers });
-  }
-  headers.set("accept-ranges", "bytes");
-  return new Response(obj.body, { status: 200, headers });
+  // Pages get the site's <head> added, so they are neither ranged nor conditional: the
+  // stored ETag doesn't describe what is sent.
+  const res = await serveObject(req, env.FINDINGS, key, {
+    cache: pinned && !isHtml ? CACHE.immutable : SHORT,
+    fallbackType: isHtml ? "text/html; charset=utf-8" : undefined,
+    ranges: !isHtml,
+    conditional: !isHtml,
+  });
+  if (res === null) return notFound();
+  if (!isHtml || res.status !== 200) return res;
+  return injectHead(res, headHtml(meta, site, canonicalFor(rel === manifest.entry ? "" : rel)));
 }
