@@ -9,6 +9,13 @@ export function esc(value: unknown): string {
   );
 }
 
+/** An href for a link that comes from outside data (The Stacks, finding.yaml): http(s),
+ * mailto and relative links pass; anything else (javascript:, data:) becomes "#". */
+export function safeHref(url: string | null | undefined): string {
+  const u = (url ?? "").trim();
+  return /^(https?:|mailto:)/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : "#";
+}
+
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 
 export function authorList(authors: { name: string }[]): string {

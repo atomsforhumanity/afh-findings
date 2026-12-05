@@ -26,7 +26,7 @@ export interface Release {
   schema: string;
   slug: string;
   version: number;
-  site: "live" | "staging";
+  site: SiteName;
   released: string;
   publisher: string | null;
   tool: string;
@@ -97,7 +97,10 @@ export interface Publication {
   linkedAssets: LinkedAsset[];
   numComments: number;
   stats: Record<string, number> | null;
+  detailsKnown: boolean; // false when The Stacks didn't return the post's own record
 }
+
+export type SiteName = "live" | "staging";
 
 /** A publication's SI on this site: its released versions, oldest first. */
 export interface SI {

@@ -1,7 +1,8 @@
 // The site's own pages: the list of findings, About, a finding's files & history page,
 // folder listings, the withdrawn notice and 404. Styled to match afh.org (see html.ts).
 
-import { REPO_URL, authorList, day, esc, formatBytes, layout } from "../shared/html";
+import { encodePath } from "../shared/http";
+import { REPO_URL, authorList, day, esc, formatBytes, layout, safeHref } from "../shared/html";
 import type { FindingEntry, Index, Manifest } from "./types";
 
 const SITE_NAME = "AFH Findings";
@@ -55,7 +56,7 @@ function homeItem(f: FindingEntry): string {
       `<span>Builds on ${f.builds_on.map((r) => `<a href="/${esc(r)}/">${esc(r.split("/")[0])}</a>`).join(", ")}</span>`,
     );
   if (f.doi) extras.push(`<a href="https://doi.org/${esc(f.doi)}">DOI</a>`);
-  if (f.stacks_url) extras.push(`<a href="${esc(f.stacks_url)}">On The Stacks</a>`);
+  if (f.stacks_url) extras.push(`<a href="${esc(safeHref(f.stacks_url))}">On The Stacks</a>`);
   return `<li class="${classes}" ${attrs}>
   <div class="finding-label"><span class="fid">${esc(f.id)}</span><span>${esc(kindLabel(f.kind))}</span><span>${esc(f.project)}</span></div>
   <h2 class="finding-title"><a href="/${esc(f.id)}/">${esc(f.title)}</a></h2>
@@ -218,7 +219,7 @@ function materials(items: { path: string; description?: string }[], none: string
   return `<ul class="prose">${items
     .map((i) => {
       const isUrl = /^https?:\/\//.test(i.path);
-      const href = isUrl ? i.path : base + i.path;
+      const href = isUrl ? i.path : base + encodePath(i.path);
       return `<li><a href="${esc(href)}"><code>${esc(i.path)}</code></a>${i.description ? `: ${esc(i.description)}` : ""}</li>`;
     })
     .join("")}</ul>`;
@@ -249,7 +250,7 @@ export function findingAbout(f: FindingEntry, m: Manifest, siteUrl: string): str
   const files = [...m.files]
     .sort((a, b) => a.path.localeCompare(b.path))
     .map(
-      (file) => `<tr><td><a href="${esc(base + file.path)}"><code>${esc(file.path)}</code></a></td><td>${esc(formatBytes(file.size))}</td>
+      (file) => `<tr><td><a href="${esc(base + encodePath(file.path))}"><code>${esc(file.path)}</code></a></td><td>${esc(formatBytes(file.size))}</td>
       <td><code title="${esc(file.sha256)}">${esc(file.sha256.slice(0, 12))}…</code></td></tr>`,
     )
     .join("");
@@ -287,7 +288,7 @@ ${fact("Check", m.check ? `<code>${esc(m.check)}</code> recomputes the numbers f
 ${fact("Rules met", `Core standard${profiles.length ? `, ${profiles.map(esc).join(", ")}` : ""}`)}
 ${fact("Builds on", m.builds_on.map((r) => `<a href="/${esc(r)}/">${esc(r)}</a>`).join(", "))}
 ${fact("DOI", f.doi ? `<a href="https://doi.org/${esc(f.doi)}">${esc(f.doi)}</a>` : "")}
-${fact("Write-up", f.stacks_url ? `<a href="${esc(f.stacks_url)}">On The Stacks</a>` : "")}
+${fact("Write-up", f.stacks_url ? `<a href="${esc(safeHref(f.stacks_url))}">On The Stacks</a>` : "")}
 ${fact("Formerly", (m.formerly ?? []).map((x) => (/^https?:\/\//.test(x) ? `<a href="${esc(x)}">${esc(x)}</a>` : esc(x))).join("<br>"))}
 </dl>
 <div class="actions"><a class="button" href="${esc(base + `${m.id}-v${m.version}.zip`)}">Download everything</a>
@@ -322,7 +323,7 @@ export function listing(m: Manifest, urlBase: string, dir: string): string {
   }
   const rows = [...entries.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, size]) => `<tr><td><a href="${esc(name)}"><code>${esc(name)}</code></a></td><td>${size === null ? "" : esc(formatBytes(size))}</td></tr>`)
+    .map(([name, size]) => `<tr><td><a href="${esc(encodePath(name))}"><code>${esc(name)}</code></a></td><td>${size === null ? "" : esc(formatBytes(size))}</td></tr>`)
     .join("");
   const body = `
 <a class="back" href="${esc(urlBase)}">← ${esc(m.id)}: ${esc(m.title)}</a>
