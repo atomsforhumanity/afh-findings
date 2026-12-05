@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 
 from afh_publishing import __version__, config, si
+from afh_publishing.files import format_bytes
 from afh_publishing.findings import bundle, checks, preview, publish, registry
 from afh_publishing.issues import Issue
 from afh_publishing.store import open_store
@@ -284,7 +285,7 @@ def cmd_si_push(args: argparse.Namespace) -> int:
     if args.dry_run:
         shown = p.files if len(p.files) <= 200 or args.verbose else p.files[:50]
         for f in shown:
-            print(f"  {f.size:>12,}  {f.type:<40} {f.path}")
+            print(f"  {f.size:>12,}  {f.content_type:<40} {f.path}")
         if len(shown) < len(p.files):
             print(f"  ... and {len(p.files) - len(shown):,} more (-v lists them all)")
         print("Dry run: nothing uploaded.")
@@ -329,7 +330,7 @@ def cmd_si_list(args: argparse.Namespace) -> int:
         also = [c["slug"] for c in r.get("covers") or []]
         print(
             f"{target.url}/{r['slug']}/v{r['version']}/  {str(r['released'])[:10]}  "
-            f"{count:,} files, {si._fmt_bytes(size)}  ({r.get('publisher') or 'unknown'})"
+            f"{count:,} files, {format_bytes(size)}  ({r.get('publisher') or 'unknown'})"
             + (f"\n    also the SI of: {', '.join(also)}" if also else "")
         )
     if not rels:

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from afh_publishing import __version__
+from afh_publishing import __version__, files
 from afh_publishing.config import Config
 from afh_publishing.findings import bundle, checks, page, registry
 
@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             data = static_file(rel)
             if data is None:
                 return self._send(404, b"not found", "text/plain; charset=utf-8")
-            ctype = "font/woff2" if rel.endswith(".woff2") else bundle.content_type(rel)
+            ctype = "font/woff2" if rel.endswith(".woff2") else files.content_type(rel)
             return self._send(200, data, ctype)
         if path in ("/", f"/{fid}", f"/{fid}/v{v}"):
             return self._send(HTTPStatus.FOUND, b"", "text/plain", {"Location": f"/{fid}/"})
@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
         if not target.is_file():
             return self._send(404, b"not found", "text/plain; charset=utf-8")
-        ctype = bundle.content_type(rel)
+        ctype = files.content_type(rel)
         data = target.read_bytes()
         if Path(rel).suffix.lower() in bundle.PLACEHOLDER_SUFFIXES:
             data = bundle.substitute(data.decode("utf-8", errors="replace"), self.values).encode()

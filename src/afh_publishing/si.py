@@ -26,7 +26,6 @@ import collections
 import gzip
 import hashlib
 import json
-import mimetypes
 import os
 import re
 from collections.abc import Callable, Iterable
@@ -37,6 +36,7 @@ from typing import Any
 
 from afh_publishing import __version__, privacy
 from afh_publishing.config import Config
+from afh_publishing.files import FileEntry, format_bytes
 from afh_publishing.findings.registry import now
 from afh_publishing.issues import Issue, error, warning
 from afh_publishing.store import PreconditionFailed, Store, open_bucket
@@ -50,73 +50,6 @@ HASH_LIMIT = 512 * 1024**2  # `verify` hashes files up to this size; bigger ones
 SCHEMA = "afh-publications-release/1"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKIPPED_NAMES = {"__pycache__", "Thumbs.db", "desktop.ini"}
-
-TEXT = "; charset=utf-8"
-TYPES: dict[str, str] = {
-    ".html": "text/html" + TEXT,
-    ".htm": "text/html" + TEXT,
-    ".css": "text/css" + TEXT,
-    ".js": "text/javascript" + TEXT,
-    ".mjs": "text/javascript" + TEXT,
-    ".json": "application/json" + TEXT,
-    ".geojson": "application/geo+json" + TEXT,
-    ".ipynb": "application/x-ipynb+json" + TEXT,
-    ".csv": "text/csv" + TEXT,
-    ".tsv": "text/tab-separated-values" + TEXT,
-    ".txt": "text/plain" + TEXT,
-    ".md": "text/markdown" + TEXT,
-    ".bib": "text/x-bibtex" + TEXT,
-    ".ris": "application/x-research-info-systems" + TEXT,
-    ".svg": "image/svg+xml" + TEXT,
-    ".xml": "application/xml" + TEXT,
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".avif": "image/avif",
-    ".pdf": "application/pdf",
-    ".zip": "application/zip",
-    ".gz": "application/gzip",
-    ".xz": "application/x-xz",
-    ".tar": "application/x-tar",
-    ".woff2": "font/woff2",
-    ".woff": "font/woff",
-    ".mp4": "video/mp4",
-    ".webm": "video/webm",
-    ".wasm": "application/wasm",
-    ".parquet": "application/vnd.apache.parquet",
-    ".sqlite": "application/vnd.sqlite3",
-}
-# Chemistry and plain-text formats: shown in the browser as text rather than downloaded.
-for _ext in (
-    ".xyz",
-    ".pdb",
-    ".mol",
-    ".mol2",
-    ".sdf",
-    ".cif",
-    ".inp",
-    ".out",
-    ".log",
-    ".py",
-    ".toml",
-    ".yaml",
-    ".yml",
-    ".smi",
-    ".dat",
-):
-    TYPES[_ext] = "text/plain" + TEXT
-
-
-def content_type(rel: str) -> str:
-    ext = Path(rel).suffix.lower()
-    if ext in TYPES:
-        return TYPES[ext]
-    guessed, _ = mimetypes.guess_type(rel)
-    if guessed and guessed.startswith("text/"):
-        return guessed + TEXT
-    return guessed or "application/octet-stream"
 
 
 class SIError(Exception):
@@ -152,42 +85,6 @@ def open_site(cfg: Config, s: Site) -> Store:
 
 
 @dataclass
-class FileEntry:
-    path: str
-    size: int
-    sha256: str
-    type: str
-    title: str | None = None  # an HTML page's <title>, for the publication page's list
-
-    def as_json(self) -> dict[str, object]:
-        out: dict[str, object] = {
-            "path": self.path,
-            "size": self.size,
-            "sha256": self.sha256,
-            "type": self.type,
-        }
-        if self.title:
-            out["title"] = self.title
-        return out
-
-
-TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
-
-
-def html_title(path: Path) -> str | None:
-    """The page's <title>, read from its first 64 KB, with entities and spaces tidied."""
-    import html
-
-    with path.open("rb") as fh:
-        head = fh.read(65536).decode("utf-8", errors="replace")
-    m = TITLE_RE.search(head)
-    if not m:
-        return None
-    title = " ".join(html.unescape(m.group(1)).split())
-    return title[:200] or None
-
-
-@dataclass
 class Plan:
     folder: Path
     slug: str
@@ -215,7 +112,7 @@ class Plan:
 
     def describe(self) -> str:
         lines = [
-            f"  {len(self.files):,} files, {_fmt_bytes(self.total_bytes)}, to the {self.site.name} site",
+            f"  {len(self.files):,} files, {format_bytes(self.total_bytes)}, to the {self.site.name} site",
             f"  as {self.url}",
         ]
         if any(f.path == "index.html" for f in self.files):
@@ -232,23 +129,6 @@ class Plan:
                 f"  finishing an interrupted push ({len(self.stale):,} files already there)"
             )
         return "\n".join(lines)
-
-
-def _fmt_bytes(n: int) -> str:
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{n} B"
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def collect(folder: Path) -> tuple[list[str], list[str], list[Issue]]:
@@ -313,12 +193,6 @@ def _scan(folder: Path, files: list[str], hosts: list[str], allow: list[str]) ->
     return issues
 
 
-def _entry(folder: Path, rel: str) -> FileEntry:
-    path = folder / rel
-    title = html_title(path) if rel.lower().endswith((".html", ".htm")) else None
-    return FileEntry(rel, path.stat().st_size, _sha256(path), content_type(rel), title)
-
-
 def entry_pages(files: Iterable[FileEntry]) -> list[dict[str, Any]]:
     """The HTML pages a reader starts from, for the publication's page: those at the top
     level, each folder's index.html, and the pages of small folders (like s/). Not the
@@ -379,7 +253,7 @@ def plan(
     covers = parse_covers(also_for or [], slug, files)
 
     with ThreadPoolExecutor(max_workers=16) as pool:
-        entries = list(pool.map(lambda rel: _entry(folder, rel), files))
+        entries = list(pool.map(lambda rel: FileEntry.of(folder, rel, with_title=True), files))
     result = Plan(
         folder, slug, version, s, entries, skipped, [i for i in issues if i.level != "error"]
     )
@@ -414,9 +288,7 @@ def _release_doc(
     covers: list[dict[str, Any]],
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    entries = [
-        FileEntry(f["path"], f["size"], f["sha256"], f["type"], f.get("title")) for f in files
-    ]
+    entries = [FileEntry.from_release(f) for f in files]
     doc: dict[str, Any] = {
         "schema": SCHEMA,
         "slug": slug,
@@ -498,13 +370,13 @@ def push(
     _run(
         p.files,
         lambda f: store.put_file(
-            f"{p.prefix}{f.path}", p.folder / f.path, f.type, {"sha256": f.sha256}
+            f"{p.prefix}{f.path}", p.folder / f.path, f.content_type, {"sha256": f.sha256}
         ),
         workers,
         progress,
         "uploaded",
     )
-    files = [f.as_json() for f in p.files]
+    files = [f.release_entry() for f in p.files]
     doc = _release_doc(
         p.slug,
         p.version,
