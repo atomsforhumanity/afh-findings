@@ -9,7 +9,9 @@
   "build": { "command": "node scripts/embed-static.mjs", "watch_dir": ["src", "../static"] },
   "routes": [
     { "pattern": "publications.afh.org", "custom_domain": true },
-    { "pattern": "publications-staging.afh.org", "custom_domain": true }
+    { "pattern": "publications-staging.afh.org", "custom_domain": true },
+    // Old SI addresses, redirected to their releases here (REDIRECTS below).
+    { "pattern": "public.afh.org/mepd-channels*", "zone_name": "afh.org" }
   ],
   "workers_dev": false,
   "r2_buckets": [
@@ -25,7 +27,17 @@
     "STACKS_ORG": "atoms-for-humanity",
     // Set to "1" once Image Transformations is on for afh.org with thestacks-01.s3.amazonaws.com
     // as an allowed source: list pages then load resized figures instead of 4000-px originals.
-    "IMAGE_RESIZE": ""
+    "IMAGE_RESIZE": "",
+    // Jan's reaction-channel SI moved from public.afh.org on 2026-12-05. Its seven Stacks
+    // posts (v1) link to the old address for good, so it redirects path for path. stacks/
+    // (post drafts) wasn't moved and stays on the old origin.
+    "REDIRECTS": [
+      {
+        "from": "public.afh.org/mepd-channels/",
+        "to": "https://publications.afh.org/method-reaction-channel-sampling/v1/",
+        "except": ["stacks/"]
+      }
+    ]
   },
   "observability": { "enabled": true }
 }

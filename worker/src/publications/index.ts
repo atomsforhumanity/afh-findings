@@ -15,6 +15,7 @@
 import { STATIC_FILES } from "../generated/static";
 import { loadCatalog, loadRelease, loadReleases } from "./catalog";
 import * as pages from "./pages";
+import { redirectFor } from "./redirects";
 import type { Env, Release, ReleaseFile } from "./types";
 
 const SHORT = "public, max-age=300";
@@ -63,6 +64,13 @@ function serveStatic(rel: string, ctx: Ctx): Response {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    const siteHost = new URL(env.SITE_URL).hostname;
+    if (url.hostname !== siteHost && url.hostname !== env.STAGING_HOST) {
+      // An old SI address routed here: send it to the release, or on to its origin.
+      const to = req.method === "GET" || req.method === "HEAD" ? redirectFor(url, env.REDIRECTS ?? []) : null;
+      if (to) return new Response(null, { status: 301, headers: { location: to, "cache-control": "public, max-age=86400" } });
+      return fetch(req);
+    }
     const staging = url.hostname === env.STAGING_HOST;
     const ctx: Ctx = { env, staging, bucket: staging ? env.STAGING : env.LIVE, site: staging ? `https://${env.STAGING_HOST}` : env.SITE_URL.replace(/\/$/, "") };
     if (req.method !== "GET" && req.method !== "HEAD") {

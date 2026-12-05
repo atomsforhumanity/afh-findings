@@ -135,6 +135,21 @@ sealed version. The scan, the checksums and the upload run in parallel (`--worke
 - **Licence notices** of any inlined libraries (for example 3Dmol.js, BSD-3-Clause).
 - **Tables as `.csv`**, or `.csv.zip` when large. Not `.csv.gz`: macOS misreads it.
 
+## Moving SI here from another address
+
+Released Stacks versions can't change, so their links to an old SI address stay. Redirect that
+address to the release here, path for path:
+1. Release the SI here, and check it.
+2. In `worker/wrangler.publications.jsonc`, route the old prefix to the Worker (e.g.
+   `{ "pattern": "public.afh.org/mepd-channels*", "zone_name": "afh.org" }`).
+3. Add a `REDIRECTS` entry: `from` (host and path), `to` (the version's address), and
+   `except` for paths that stay behind.
+4. Deploy. Query strings carry over, and browsers keep `#` anchors.
+
+Anything the rule doesn't cover goes on to the old origin untouched. Jan's reaction-channel SI
+(public.afh.org/mepd-channels/ → /method-reaction-channel-sampling/v1/) is the first such
+redirect.
+
 ## For admins
 
 Live and staging are served by one Worker, `afh-publications`, configured in
