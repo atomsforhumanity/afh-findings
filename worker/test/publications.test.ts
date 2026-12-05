@@ -169,6 +169,11 @@ describe("home", () => {
     expect(body).toContain("https://thestacks-01.s3.amazonaws.com/p/fig1.png");
     expect(res.headers.get("x-frame-options")).toBeNull();
     expect(res.headers.get("content-security-policy")).toBeNull();
+    // Search: the featured card and every row carry text to match, and [hidden] wins over
+    // the rows' display:grid.
+    expect(body).toMatch(/<section class="featured"[^>]*data-text="[^"]*reaction-qm transition states/);
+    expect(body.match(/<li class="[^"]*" data-text="/g)?.length).toBe(2);
+    expect(body).toContain("[hidden]{display:none!important}");
   });
 
   it("filters by type in the URL", async () => {
