@@ -240,6 +240,19 @@ def test_large_release_lists_files_separately(
     assert [(r["slug"], r["version"]) for r in si.releases(live)] == [(SLUG, 1)]
 
 
+def test_verify_says_what_it_checked(
+    tmp_path: Path, cfg: Config, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(si, "INLINE_FILES_MAX", 2)
+    folder = make_si(tmp_path / "si")
+    live, _ = stores(cfg)
+    si.push(si.plan(folder, SLUG, 1, cfg, live, si.site(cfg, False)), live, publisher=None)
+    assert run(cfg.store, "si", "verify", SLUG, "1") == 0
+    assert "all 4 files are there with their recorded sizes" in capsys.readouterr().out
+    assert run(cfg.store, "si", "verify", SLUG, "1", "--full") == 0
+    assert "every file matches its checksum" in capsys.readouterr().out
+
+
 def test_also_for_records_the_publications_an_si_serves(tmp_path: Path, cfg: Config) -> None:
     folder = make_si(tmp_path / "si")
     live, _ = stores(cfg)
