@@ -167,5 +167,9 @@ async function serveVersion(
   });
   if (res === null) return notFound();
   if (!isHtml || res.status !== 200) return res;
-  return injectHead(res, headHtml(meta, site, canonicalFor(rel === manifest.entry ? "" : rel)));
+  // The page grows by the injected <head>, so the stored length no longer applies.
+  const headers = new Headers(res.headers);
+  headers.delete("content-length");
+  const page = new Response(res.body, { status: res.status, headers });
+  return injectHead(page, headHtml(meta, site, canonicalFor(rel === manifest.entry ? "" : rel)));
 }
