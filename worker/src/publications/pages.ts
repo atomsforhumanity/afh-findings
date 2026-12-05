@@ -5,7 +5,7 @@
 
 import { BRAND_MARK, CSS, esc, formatBytes } from "../html";
 import { KINDS } from "./catalog";
-import type { Catalog, Contributor, Env, Publication, Release } from "./types";
+import type { Catalog, Contributor, Env, Publication, Release, SharedSI } from "./types";
 
 export interface View {
   env: Env;
@@ -205,12 +205,37 @@ ${opts.script ? `<script>${opts.script}</script>` : ""}
 </html>`;
 }
 
-function latestSI(catalog: Catalog, slug: string): Release | null {
-  const rels = catalog.si.get(slug)?.releases ?? [];
-  return rels.length ? rels[rels.length - 1] : null;
+const siHref = (r: Release) => `/${r.slug}/v${r.version}/`;
+
+/** Where a publication's SI starts: its own latest version, or the first page it cites in
+ * an SI it shares with other publications. */
+function siLink(catalog: Catalog, slug: string): string | null {
+  const si = catalog.si.get(slug);
+  const own = si?.releases ?? [];
+  if (own.length) return siHref(own[own.length - 1]);
+  const shared = si?.shared ?? [];
+  if (!shared.length) return null;
+  const s = shared[shared.length - 1];
+  return `${siHref(s.release)}${s.pages[0] ?? ""}`;
 }
 
-const siHref = (r: Release) => `/${r.slug}/v${r.version}/`;
+const pageTitle = (r: Release, page: string): string => {
+  const path = page.split("#", 1)[0];
+  const t = r.pages?.find((x) => x.path === path)?.title ?? r.files?.find((f) => f.path === path)?.title;
+  // SI page titles often end with the SI's own name; keep the part before it.
+  return (t ?? path).split(" · ")[0];
+};
+
+const fileCount = (r: Release) => r.file_count ?? r.files?.length ?? 0;
+const totalBytes = (r: Release) => r.total_bytes ?? (r.files ?? []).reduce((n, f) => n + f.size, 0);
+
+function startPages(r: Release): { path: string; title: string | null }[] {
+  if (r.pages) return r.pages;
+  return (r.files ?? [])
+    .filter((f) => (/\.html?$/i.test(f.path) && !f.path.includes("/")) || f.path.endsWith("/index.html"))
+    .sort((a, b) => (a.path === "index.html" ? -1 : b.path === "index.html" ? 1 : a.path.localeCompare(b.path)))
+    .map((f) => ({ path: f.path, title: f.title ?? null }));
+}
 
 /** The Stacks stores figures at full size (often 4000+ px). With IMAGE_RESIZE set (and Image
  * Transformations enabled on the zone, with The Stacks' bucket as an allowed source), list
@@ -225,8 +250,8 @@ function figureImg(v: View, p: Publication, cls: string, eager = false): string 
   return `<a class="${cls}" href="/${esc(p.slug)}/" tabindex="-1" aria-hidden="true"><img src="${esc(imageSrc(v, p.image.publicUrl, cls === "thumb" ? 480 : 1200))}" alt=""${dims} loading="${eager ? "eager" : "lazy"}" decoding="async"></a>`;
 }
 
-function siBadge(r: Release | null): string {
-  return r ? `<a class="si-badge" href="${siHref(r)}">Interactive SI</a>` : "";
+function siBadge(href: string | null): string {
+  return href ? `<a class="si-badge" href="${esc(href)}">Interactive SI</a>` : "";
 }
 
 const SEARCH_SCRIPT = `(()=>{const q=document.getElementById("q");if(!q)return;const items=[...document.querySelectorAll("ol.pubs>li")];
@@ -255,7 +280,7 @@ export function home(catalog: Catalog, v: View, type: string | null): string {
 
   const feature = featured
     ? (() => {
-        const r = latestSI(catalog, featured.slug);
+        const r = siLink(catalog, featured.slug);
         return `<section class="featured" aria-label="Latest publication">
 <div>
 <div class="label-row"><span class="kind ${kindClass(featured.kind)}">${esc(featured.kind)}</span><span>Latest · ${esc(longDate(featured.createdAt))}</span></div>
@@ -263,7 +288,7 @@ export function home(catalog: Catalog, v: View, type: string | null): string {
 ${featured.subtitle ? `<p class="dek">${esc(featured.subtitle)}</p>` : ""}
 <p class="byline">${byline(featured.contributors)}</p>
 <div class="actions"><a class="button primary" href="${esc(stacksUrl(v, featured.slug))}">Read on The Stacks ↗</a>${
-          r ? `<a class="button" href="${siHref(r)}">Interactive SI →</a>` : `<a class="button" href="/${esc(featured.slug)}/">About this publication →</a>`
+          r ? `<a class="button" href="${esc(r)}">Interactive SI →</a>` : `<a class="button" href="/${esc(featured.slug)}/">About this publication →</a>`
         }</div>
 </div>
 ${featured.image ? figureImg(v, featured, "figure", true) : ""}
@@ -274,7 +299,7 @@ ${featured.image ? figureImg(v, featured, "figure", true) : ""}
   const items = shown
     .filter((p) => p !== featured)
     .map((p) => {
-      const r = latestSI(catalog, p.slug);
+      const r = siLink(catalog, p.slug);
       const text = [p.title, p.subtitle, p.kind, p.topics.join(" "), p.contributors.map(personName).join(" ")].join(" ").toLowerCase();
       return `<li class="${p.image ? "" : "noimg"}" data-text="${esc(text)}">
 <div>
@@ -294,7 +319,7 @@ ${figureImg(v, p, "thumb")}
 
   const stale = catalog.stacksOk ? "" : `<p class="notice warn">The Stacks didn't answer just now, so this list may be out of date.</p>`;
   const siOnly = v.staging
-    ? [...catalog.si.values()].filter((s) => !pubs.some((p) => p.slug === s.slug))
+    ? [...catalog.si.values()].filter((s) => s.releases.length && !pubs.some((p) => p.slug === s.slug))
     : [];
   const drafts = siOnly.length
     ? `<h2>SI without a public post yet</h2><ul>${siOnly
@@ -350,55 +375,72 @@ const COPY_SCRIPT = `document.querySelectorAll("button.copy").forEach(b=>{b.hidd
 const t=document.getElementById(b.dataset.for).innerText;try{await navigator.clipboard.writeText(t);b.textContent="Copied"}catch{b.textContent="Select and copy"}
 setTimeout(()=>b.textContent="Copy",1800)})});`;
 
-function siSection(slug: string, releases: Release[], pub: Publication | null, v: View): string {
-  if (!releases.length) {
+function siSection(slug: string, releases: Release[], shared: SharedSI[], pub: Publication | null, catalog: Catalog, v: View): string {
+  const titleOf = (sl: string) => catalog.publications.find((p) => p.slug === sl)?.title ?? sl;
+  const sharedBlocks = [...shared].reverse().map(({ release: r, pages }) => {
+    const items = (pages.length ? pages : [r.entry ?? ""])
+      .map((page) => `<li><a href="${siHref(r)}${esc(page)}">${esc(page ? pageTitle(r, page) : "Contents")}</a> <span class="muted mono">${esc(page || "index.html")}</span></li>`)
+      .join("");
+    const others = (r.covers ?? []).filter((c) => c.slug !== slug).map((c) => c.slug);
+    return `<div class="si-version">
+<h3><a href="${siHref(r)}">Shared SI, version ${r.version}</a></h3>
+<p class="muted">This publication shares its supporting information with ${others.length + 1} other publication${others.length ? "s" : ""} from the same work. It is hosted with <a href="/${esc(r.slug)}/">${esc(titleOf(r.slug))}</a>. The parts this publication cites:</p>
+<ul class="pages">${items}</ul>
+<p class="muted" style="margin:.8rem 0 0"><a href="${siHref(r)}">The whole SI</a> · ${fileCount(r).toLocaleString("en-US")} files, ${esc(formatBytes(totalBytes(r)))} · released ${esc(longDate(r.released))}</p>
+</div>`;
+  });
+  if (!releases.length && !sharedBlocks.length) {
     return `<h2 id="si">Supporting information</h2><p class="muted">No supporting information has been released here for this publication yet.</p>`;
   }
   const versions = [...releases].reverse().map((r) => {
     const sv = pub?.versions.find((x) => x.versionNumber === r.version);
-    const pages = r.files.filter((f) => /\.html?$/i.test(f.path) && !f.path.includes("/") || f.path.endsWith("/index.html"));
+    const pages = startPages(r);
     const listed = pages.length
       ? `<ul class="pages">${pages
-          .sort((a, b) => (a.path === "index.html" ? -1 : b.path === "index.html" ? 1 : a.path.localeCompare(b.path)))
-          .map((f) => `<li><a href="${siHref(r)}${esc(f.path)}">${esc(f.title || f.path)}</a> <span class="muted mono">${esc(f.path)}</span></li>`)
+          .map((f) => `<li><a href="${siHref(r)}${esc(f.path)}">${esc(f.title ? f.title.split(" · ")[0] : f.path)}</a> <span class="muted mono">${esc(f.path)}</span></li>`)
           .join("")}</ul>`
       : "";
-    const total = r.files.reduce((n, f) => n + f.size, 0);
     const goes = sv
       ? `Goes with version ${r.version} of the publication${sv.doi ? ` (<a class="mono" href="${esc(doiUrl(sv.doi))}">doi:${esc(sv.doi)}</a>)` : ""}.`
       : pub
         ? `For version ${r.version} of the publication, not yet released on The Stacks.`
         : "";
-    const rows = r.files
-      .map((f) => `<tr><td><a href="${siHref(r)}${esc(f.path)}">${esc(f.path)}</a></td><td>${esc(formatBytes(f.size))}</td><td class="mono">${esc(f.sha256.slice(0, 12))}…</td></tr>`)
-      .join("");
+    const covers = (r.covers ?? []).length
+      ? `<p class="muted">Also the SI of: ${(r.covers ?? []).map((c) => `<a href="/${esc(c.slug)}/">${esc(titleOf(c.slug))}</a>`).join(" · ")}.</p>`
+      : "";
+    const n = fileCount(r);
+    const fileList = r.files
+      ? `<details><summary>All files and checksums</summary><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${r.files
+          .map((f) => `<tr><td><a href="${siHref(r)}${esc(f.path)}">${esc(f.path)}</a></td><td>${esc(formatBytes(f.size))}</td><td class="mono">${esc(f.sha256.slice(0, 12))}…</td></tr>`)
+          .join("")}</tbody></table></div>
+<p class="muted">Full list with checksums: <a href="${siHref(r)}_release.json">_release.json</a></p></details>`
+      : `<p class="muted">Every file with its size and SHA-256: <a href="${siHref(r)}${esc(r.files_list ?? "_files.jsonl.gz")}">${esc(r.files_list ?? "_files.jsonl.gz")}</a> (one JSON line per file).</p>`;
     return `<div class="si-version">
 <h3><a href="${siHref(r)}">SI version ${r.version}</a></h3>
-<p class="muted">Released ${esc(longDate(r.released))} · ${r.files.length} file${r.files.length === 1 ? "" : "s"}, ${esc(formatBytes(total))}${
-      r.entry ? "" : ""
-    }. ${goes} Files in a released version never change.</p>
+<p class="muted">Released ${esc(longDate(r.released))} · ${n.toLocaleString("en-US")} file${n === 1 ? "" : "s"}, ${esc(formatBytes(totalBytes(r)))}. ${goes} Files in a released version never change.</p>
+${covers}
 ${listed}
-<details><summary>All files and checksums</summary><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table></div>
-<p class="muted">Full list with checksums: <a href="${siHref(r)}_release.json">_release.json</a></p></details>
+${fileList}
 </div>`;
   });
   return `<h2 id="si">Supporting information</h2>
 <p class="prose">Interactive figures, tables and data for this publication, hosted by Atoms for Humanity. ${
     v.staging ? "Once released on the live site, each version's address stays the same for good" : "Each version's address stays the same for good"
-  }: <span class="mono">${esc(v.env.SITE_URL.replace(/\/$/, ""))}/${esc(slug)}/v<i>N</i>/</span>.</p>
-${versions.join("\n")}`;
+  }.</p>
+${versions.join("\n")}
+${sharedBlocks.join("\n")}`;
 }
 
-export function publication(pub: Publication | null, slug: string, releases: Release[], v: View): string {
-  const latest = releases.length ? releases[releases.length - 1] : null;
+export function publication(pub: Publication | null, slug: string, releases: Release[], shared: SharedSI[], catalog: Catalog, v: View): string {
+  const latest = siLink(catalog, slug) ?? (releases.length ? siHref(releases[releases.length - 1]) : null);
   const feature = [...releases].reverse().find((r) => r.feature);
   const featureBlock = feature?.feature
     ? (() => {
-        const file = feature.files.find((f) => f.path === feature.feature);
+        const title = pageTitle(feature, feature.feature);
         const src = `${siHref(feature)}${feature.feature}`;
         return `<figure class="interactive">
-<div class="frame"><iframe src="${esc(src)}" title="${esc(file?.title ?? "Interactive figure")}" loading="lazy" allowfullscreen></iframe></div>
-<figcaption><span>Interactive figure from SI version ${feature.version}${file?.title ? `: ${esc(file.title)}` : ""}</span><a href="${esc(src)}">Open full screen ↗</a></figcaption>
+<div class="frame"><iframe src="${esc(src)}" title="${esc(title)}" loading="lazy" allowfullscreen></iframe></div>
+<figcaption><span>Interactive figure from SI version ${feature.version}: ${esc(title)}</span><a href="${esc(src)}">Open full screen ↗</a></figcaption>
 </figure>`;
       })()
     : "";
@@ -408,7 +450,7 @@ export function publication(pub: Publication | null, slug: string, releases: Rel
 <div class="pub-head"><p class="eyebrow">Supporting information</p><h1 class="long mono">${esc(slug)}</h1>
 <p class="lede">${v.staging ? "This SI has no public post on The Stacks yet. When the post is published under this slug, its details appear here." : "This publication isn't public on The Stacks yet."}</p></div>
 ${featureBlock}
-${siSection(slug, releases, null, v)}`;
+${siSection(slug, releases, shared, null, catalog, v)}`;
     return layout(v, { title: `${slug} · ${SITE_NAME}`, path: `/${slug}/`, body });
   }
 
@@ -439,7 +481,7 @@ ${siSection(slug, releases, null, v)}`;
 ${pub.subtitle ? `<p class="lede">${esc(pub.subtitle)}</p>` : ""}
 <p class="byline">${byline(pub.contributors, true)} · Atoms for Humanity</p>
 <div class="actions"><a class="button primary" href="${esc(stacksUrl(v, pub.slug))}">Read on The Stacks ↗</a>${
-    latest ? `<a class="button" href="${siHref(latest)}">Interactive SI →</a>` : ""
+    latest ? `<a class="button" href="${esc(latest)}">Interactive SI →</a>` : ""
   }<a href="#cite">Cite</a>${pub.numComments ? `<a href="${esc(stacksUrl(v, pub.slug))}#comments">${pub.numComments} comment${pub.numComments === 1 ? "" : "s"}</a>` : ""}</div>
 </div>
 ${featureBlock}
@@ -447,7 +489,7 @@ ${featureBlock}
 <div>
 <h2 style="margin-top:0">Abstract</h2>
 <div class="abstract">${abstract || `<p class="muted">See the publication on The Stacks.</p>`}</div>
-${siSection(pub.slug, releases, pub, v)}
+${siSection(pub.slug, releases, shared, pub, catalog, v)}
 <section class="cite" id="cite"><h2>Cite</h2>
 <button class="copy" data-for="cite-text" hidden>Copy</button><pre id="cite-text">${esc(cite.text)}</pre>
 <button class="copy" data-for="cite-bib" hidden>Copy</button><pre id="cite-bib">${esc(cite.bibtex)}</pre></section>
@@ -471,30 +513,29 @@ ${assets}
   });
 }
 
-export function listing(release: Release, dir: string, pub: Publication | null, v: View): string {
+export interface ListEntry {
+  name: string;
+  size: number | null;
+  isDir: boolean;
+  title?: string;
+}
+
+export function listing(release: Release, dir: string, entries: ListEntry[], pub: Publication | null, v: View, truncated = false): string {
   const prefix = dir ? `${dir}/` : "";
-  const entries = new Map<string, { size: number; isDir: boolean; title?: string }>();
-  for (const f of release.files) {
-    if (!f.path.startsWith(prefix)) continue;
-    const rest = f.path.slice(prefix.length);
-    const [head, ...more] = rest.split("/");
-    const e = entries.get(head) ?? { size: 0, isDir: more.length > 0, title: more.length ? undefined : f.title };
-    e.size += f.size;
-    entries.set(head, e);
-  }
   const base = `/${release.slug}/v${release.version}/${prefix}`;
-  const rows = [...entries.entries()]
-    .sort(([a, x], [b, y]) => Number(y.isDir) - Number(x.isDir) || a.localeCompare(b))
+  const rows = [...entries]
+    .sort((x, y) => Number(y.isDir) - Number(x.isDir) || x.name.localeCompare(y.name))
     .map(
-      ([name, e]) =>
-        `<tr><td><a href="${esc(base + name)}${e.isDir ? "/" : ""}">${esc(name)}${e.isDir ? "/" : ""}</a>${e.title ? ` <span class="muted">${esc(e.title)}</span>` : ""}</td><td>${esc(formatBytes(e.size))}</td></tr>`,
+      (e) =>
+        `<tr><td><a href="${esc(base + e.name)}${e.isDir ? "/" : ""}">${esc(e.name)}${e.isDir ? "/" : ""}</a>${e.title ? ` <span class="muted">${esc(e.title)}</span>` : ""}</td><td>${e.size === null ? "" : esc(formatBytes(e.size))}</td></tr>`,
     )
     .join("");
   const title = pub?.title ?? release.slug;
   const body = `<a class="back" href="/${esc(release.slug)}/">← ${esc(title)}</a>
 <p class="eyebrow">Supporting information · version ${release.version}</p>
 <h1 class="long mono">/${esc(prefix || "")}</h1>
-<div class="table-wrap" style="margin-top:2rem"><table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+<div class="table-wrap" style="margin-top:2rem"><table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody>${rows}</tbody></table></div>
+${truncated ? `<p class="muted">Showing the first 1,000 entries. Every file is listed in <a href="/${esc(release.slug)}/v${release.version}/${esc(release.files_list ?? "_files.jsonl.gz")}">${esc(release.files_list ?? "_files.jsonl.gz")}</a>.</p>` : ""}`;
   return layout(v, { title: `${title}: SI v${release.version} · ${SITE_NAME}`, path: base, body });
 }
 
@@ -513,7 +554,15 @@ export function catalogJson(catalog: Catalog, v: View): unknown {
       url: `${v.site}${siHref(r)}`,
       released: r.released,
       feature: r.feature ? `${v.site}${siHref(r)}${r.feature}` : null,
-      files: r.files.length,
+      files: fileCount(r),
+      bytes: totalBytes(r),
+    }));
+  const shared = (slug: string) =>
+    (catalog.si.get(slug)?.shared ?? []).map(({ release: r, pages }) => ({
+      hosted_by: r.slug,
+      version: r.version,
+      url: `${v.site}${siHref(r)}`,
+      pages: pages.map((page) => `${v.site}${siHref(r)}${page}`),
     }));
   return {
     schema: "afh-publications-index/1",
@@ -532,6 +581,7 @@ export function catalogJson(catalog: Catalog, v: View): unknown {
       stacks_url: stacksUrl(v, p.slug),
       page: `${v.site}/${p.slug}/`,
       si: si(p.slug),
+      shared_si: shared(p.slug),
     })),
   };
 }

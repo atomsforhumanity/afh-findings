@@ -15,7 +15,7 @@ import hashlib
 import json
 import shutil
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,6 +67,20 @@ class Store(ABC):
     @abstractmethod
     def delete(self, key: str) -> None:
         """Remove one object; a missing key is not an error."""
+
+    @abstractmethod
+    def subfolders(self, prefix: str) -> Sequence[str]:
+        """The names of the folders directly under the prefix ("" or ending in "/")."""
+
+    @abstractmethod
+    def sizes(self, prefix: str) -> dict[str, int]:
+        """Every key under the prefix, with its size in bytes."""
+
+    @abstractmethod
+    def copy_in(
+        self, src: Store, key: str, content_type: str, metadata: dict[str, str], size: int
+    ) -> None:
+        """Copy one object from another store of the same kind, server-side where possible."""
 
     @abstractmethod
     def describe(self) -> str: ...
@@ -163,6 +177,20 @@ class FileStore(Store):
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
         self._meta_path(key).unlink(missing_ok=True)
+
+    def sizes(self, prefix: str) -> dict[str, int]:
+        return {key: self._path(key).stat().st_size for key in self.list(prefix)}
+
+    def subfolders(self, prefix: str) -> Sequence[str]:
+        base = self.root / prefix if prefix else self.root
+        if not base.is_dir():
+            return []
+        return sorted(p.name for p in base.iterdir() if p.is_dir() and p.name != ".meta")
+
+    def copy_in(self, src, key, content_type, metadata, size) -> None:
+        if not isinstance(src, FileStore):
+            raise TypeError("a folder store copies only from another folder store")
+        self.put_file(key, src._path(key), content_type, metadata)
 
     def content_type(self, key: str) -> str | None:
         mp = self._meta_path(key)
@@ -273,6 +301,63 @@ class R2Store(Store):
 
     def delete(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def subfolders(self, prefix: str) -> Sequence[str]:
+        out: list[str] = []
+        paginator = self.client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix, Delimiter="/"):
+            for cp in page.get("CommonPrefixes", []):
+                out.append(cp["Prefix"][len(prefix) :].rstrip("/"))
+        return out
+
+    def sizes(self, prefix: str) -> dict[str, int]:
+        out: dict[str, int] = {}
+        paginator = self.client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+            for obj in page.get("Contents", []):
+                out[obj["Key"]] = int(obj["Size"])
+        return out
+
+    def copy_in(self, src, key, content_type, metadata, size) -> None:
+        """Server-side copy between buckets of one account. Objects of 5 GiB and more are
+        copied in 1 GiB parts (CopyObject's limit)."""
+        if not isinstance(src, R2Store):
+            raise TypeError("an R2 store copies only from another R2 store")
+        source: Any = {"Bucket": src.bucket, "Key": key}
+        if size < 5 * 1024**3:
+            self.client.copy_object(
+                Bucket=self.bucket,
+                Key=key,
+                CopySource=source,
+                ContentType=content_type,
+                Metadata=metadata,
+                MetadataDirective="REPLACE",
+            )
+            return
+        upload = self.client.create_multipart_upload(
+            Bucket=self.bucket, Key=key, ContentType=content_type, Metadata=metadata
+        )
+        upload_id = upload["UploadId"]
+        part = 1024**3
+        parts: list[Any] = []
+        try:
+            for number, start in enumerate(range(0, size, part), 1):
+                end = min(start + part, size) - 1
+                got = self.client.upload_part_copy(
+                    Bucket=self.bucket,
+                    Key=key,
+                    UploadId=upload_id,
+                    PartNumber=number,
+                    CopySource=source,
+                    CopySourceRange=f"bytes={start}-{end}",
+                )
+                parts.append({"ETag": got["CopyPartResult"]["ETag"], "PartNumber": number})
+            self.client.complete_multipart_upload(
+                Bucket=self.bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts}
+            )
+        except Exception:
+            self.client.abort_multipart_upload(Bucket=self.bucket, Key=key, UploadId=upload_id)
+            raise
 
 
 def open_store(cfg: Config) -> Store:

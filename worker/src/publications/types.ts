@@ -31,7 +31,21 @@ export interface Release {
   tool: string;
   entry: string | null;
   feature?: string | null; // an HTML page shown live on the publication's page
-  files: ReleaseFile[];
+  file_count?: number;
+  total_bytes?: number;
+  pages?: { path: string; title: string | null }[]; // the pages a reader starts from
+  covers?: { slug: string; pages: string[] }[]; // other publications this SI serves
+  promoted_from?: { site: string; released: string | null; publisher: string | null };
+  // Up to 2,000 files are listed here; bigger versions list theirs in files_list
+  // (_files.jsonl.gz), and every object under a sealed version is served.
+  files?: ReleaseFile[];
+  files_list?: string;
+}
+
+/** Another publication's SI that this publication uses: the release and the pages it cites. */
+export interface SharedSI {
+  release: Release;
+  pages: string[];
 }
 
 export interface Contributor {
@@ -88,6 +102,7 @@ export interface Publication {
 export interface SI {
   slug: string;
   releases: Release[];
+  shared: SharedSI[]; // SI released under another slug that covers this one
 }
 
 export interface Catalog {

@@ -36,6 +36,19 @@ const listed = [
     state: "PUBLISHED",
     numComments: 0,
   },
+  {
+    slug: "observation-endpoint-disagreements",
+    title: "IRC endpoint disagreements",
+    subtitle: "Some endpoints differ.",
+    abstract: "Obs.",
+    doi: "10.82153/jdq9-e061",
+    createdAt: "2026-12-04T05:16:56.165Z",
+    tags: ["Observation"],
+    contributors: [jan],
+    latestVersionNumber: 1,
+    state: "PUBLISHED",
+    numComments: 0,
+  },
   { slug: "draft-thing", title: "Draft", createdAt: "2026-12-05T00:00:00Z", state: "DRAFT", tags: [], contributors: [] },
 ];
 const details: Record<string, unknown> = {
@@ -102,6 +115,23 @@ beforeAll(async () => {
   await env.LIVE.put(`${SLUG}/v2/index.html`, "half", { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   // SI for a post that isn't public yet (e.g. a draft under review), on staging only.
   await release(env.STAGING, "result-linus-flagship", 1, "staging");
+  // A large shared SI (file list not inline) under another slug, covering the dataset post.
+  const big = "result-shared-big-si";
+  await env.LIVE.put(`${big}/v1/index.html`, "<!doctype html><title>Contents · SI</title><h1>Big SI</h1>", { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  await env.LIVE.put(`${big}/v1/s/claisen.html`, "<!doctype html><title>W8 Claisen · SI</title>claisen", { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  await env.LIVE.put(`${big}/v1/reactions/r1/data.json`, '{"r":1}', { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+  await env.LIVE.put(`${big}/v1/files/paths.xyz.gz`, "0123456789", { httpMetadata: { contentType: "application/gzip" } });
+  await env.LIVE.put(`${big}/v1/_files.jsonl.gz`, "gz", { httpMetadata: { contentType: "application/gzip" } });
+  await env.LIVE.put(
+    `${big}/v1/_release.json`,
+    JSON.stringify({ schema: "afh-publications-release/1", slug: big, version: 1, site: "live", released: "2026-12-05T10:00:00Z", publisher: "Jan", tool: "test", entry: "index.html", feature: null,
+      file_count: 4, total_bytes: 120, files_list: "_files.jsonl.gz",
+      pages: [{ path: "index.html", title: "Contents · SI" }, { path: "s/claisen.html", title: "W8 Claisen · SI" }],
+      covers: [
+        { slug: "dataset-reaction-qm-gxtb-reference-ts", pages: ["s/claisen.html#table-w8-1", "index.html"] },
+        { slug: "observation-endpoint-disagreements", pages: ["s/claisen.html"] },
+      ] }),
+  );
   // A version whose folder has no index.html, to get a generated listing.
   await env.LIVE.put("dataset-reaction-qm-gxtb-reference-ts/v1/tables/ts.csv", "a,b\n1,2\n", { httpMetadata: { contentType: "text/csv; charset=utf-8" } });
   await env.LIVE.put(
@@ -233,6 +263,49 @@ describe("SI files", () => {
     const dir = await get(`${LIVE}/dataset-reaction-qm-gxtb-reference-ts/v1/tables`, { redirect: "manual" });
     expect(dir.status).toBe(301);
     expect(dir.headers.get("location")).toBe("/dataset-reaction-qm-gxtb-reference-ts/v1/tables/");
+  });
+});
+
+describe("large and shared SI", () => {
+  it("serves any object of a sealed large version, lists folders from the bucket", async () => {
+    const big = "result-shared-big-si";
+    const page = await get(`${LIVE}/${big}/v1/`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("<h1>Big SI</h1>");
+    const data = await get(`${LIVE}/${big}/v1/reactions/r1/data.json`);
+    expect(data.status).toBe(200);
+    expect(data.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(data.headers.get("cache-control")).toContain("immutable");
+    const ranged = await get(`${LIVE}/${big}/v1/files/paths.xyz.gz`, { headers: { range: "bytes=2-4" } });
+    expect(ranged.status).toBe(206);
+    expect(await ranged.text()).toBe("234");
+    const folder = await get(`${LIVE}/${big}/v1/reactions/`);
+    expect(folder.status).toBe(200);
+    expect(await folder.text()).toContain(`href="/${big}/v1/reactions/r1/"`);
+    const redirect = await get(`${LIVE}/${big}/v1/reactions`, { redirect: "manual" });
+    expect(redirect.status).toBe(301);
+    expect((await get(`${LIVE}/${big}/v1/nope.html`)).status).toBe(404);
+    expect((await get(`${LIVE}/${big}/v2/`)).status).toBe(404);
+  });
+
+  it("links a covered publication to the shared SI and the pages it cites", async () => {
+    const body = await (await get(`${LIVE}/dataset-reaction-qm-gxtb-reference-ts/`)).text();
+    expect(body).toContain("Shared SI, version 1");
+    expect(body).toContain('href="/result-shared-big-si/v1/s/claisen.html#table-w8-1">W8 Claisen</a>');
+    expect(body).toContain('href="/result-shared-big-si/v1/index.html">Contents</a>');
+    // Its own SI comes first; the shared one is listed below it.
+    expect(body).toContain('<a class="button" href="/dataset-reaction-qm-gxtb-reference-ts/v1/">Interactive SI →</a>');
+    expect(body.indexOf("SI version 1")).toBeLessThan(body.indexOf("Shared SI, version 1"));
+    // A publication with no SI of its own links straight to the pages it cites.
+    const obs = await (await get(`${LIVE}/observation-endpoint-disagreements/`)).text();
+    expect(obs).toContain('<a class="button" href="/result-shared-big-si/v1/s/claisen.html">Interactive SI →</a>');
+    expect(obs).toContain("shares its supporting information with 2 other publications");
+    const home = await (await get(`${LIVE}/?type=observation`)).text();
+    expect(home).toContain('<a class="si-badge" href="/result-shared-big-si/v1/s/claisen.html">Interactive SI</a>');
+    const index = (await (await get(`${LIVE}/index.json`)).json()) as { publications: { slug: string; shared_si: { hosted_by: string; pages: string[] }[] }[] };
+    const ds = index.publications.find((p) => p.slug === "dataset-reaction-qm-gxtb-reference-ts")!;
+    expect(ds.shared_si[0].hosted_by).toBe("result-shared-big-si");
+    expect(ds.shared_si[0].pages[0]).toBe(`${LIVE}/result-shared-big-si/v1/s/claisen.html#table-w8-1`);
   });
 });
 
