@@ -4,7 +4,7 @@
 //   /                         every publication, newest first, from The Stacks' public API
 //   /<slug>/                  one publication: abstract, versions, DOI, citation and its SI
 //   /<slug>/v<N>/...          SI version N, served exactly as uploaded; never changes once
-//                             released on the live site (written by `afh-findings si push`)
+//                             released on the live site (written by `afh-publish si push`)
 //   /index.json /feed.xml     the catalog for machines, and an Atom feed
 //   /sitemap.xml /robots.txt /_static/*
 //

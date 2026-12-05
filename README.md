@@ -1,7 +1,17 @@
-# afh-findings
+# afh-publishing
 
-Publish Atoms for Humanity findings to **https://findings.afh.org**: small, versioned results,
-each one a self-contained web page with the data and code behind it.
+Publish Atoms for Humanity research, with one tool, `afh-publish`:
+
+- **Findings** at **https://findings.afh.org** (`afh-publish finding ...`): small, versioned results,
+  each one a self-contained web page with the data and code behind it.
+- **Supporting information** at **https://publications.afh.org** (`afh-publish si ...`), for our
+  publications on The Stacks. See [docs/publications.md](docs/publications.md).
+
+Until 2026-12-05 this repo and tool were called `afh-findings`. The old command, settings folder
+(`~/.config/afh-findings/`) and `AFH_FINDINGS_*` variables still work, and GitHub redirects the old
+repo address. The `finding` word is optional: `afh-publish publish X` is `afh-publish finding publish X`.
+
+## Findings
 
 A finding is a folder (a *bundle*): any static site you like (hand-written HTML, a notebook
 export, interactive viewers) plus a `finding.yaml` that meets a short core standard. The tool
@@ -9,13 +19,13 @@ checks the bundle, gives it the next number (`F0012`), and uploads it to a Cloud
 A small Worker serves it. Published versions never change; later work becomes a new version.
 
 ```
-afh-findings new my-finding --project infrastructure   # optional starting template
-afh-findings check my-finding                           # the core standard + any profiles
-afh-findings preview my-finding                         # http://127.0.0.1:8000/F0000/
-afh-findings publish my-finding                         # → https://findings.afh.org/F0012/
-afh-findings pull F0012 my-finding                      # a published version, with a finding.yaml, to revise
-afh-findings publish my-finding --revise F0012 --change corrected --summary "A timing was counted twice"
-afh-findings status F0012 retract --reason "The benchmark set was mislabelled"
+afh-publish finding new my-finding --project infrastructure   # optional starting template
+afh-publish finding check my-finding                           # the core standard + any profiles
+afh-publish finding preview my-finding                         # http://127.0.0.1:8000/F0000/
+afh-publish finding publish my-finding                         # → https://findings.afh.org/F0012/
+afh-publish finding pull F0012 my-finding                      # a published version, with a finding.yaml, to revise
+afh-publish finding publish my-finding --revise F0012 --change corrected --summary "A timing was counted twice"
+afh-publish finding status F0012 retract --reason "The benchmark set was mislabelled"
 ```
 
 ## publications.afh.org
@@ -25,8 +35,8 @@ The same tool releases supporting information (SI) for AFH's publications on The
 each one to its SI by the publication's slug. See [docs/publications.md](docs/publications.md).
 
 ```
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging   # try it
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1             # release for good
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1 --staging   # try it
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1             # release for good
 ```
 
 ## For agents
@@ -38,10 +48,10 @@ publish one. Install the AFH skills as that repo's README describes.
 ## Setup for authors
 
 ```
-uv tool install git+https://github.com/atomsforhumanity/afh-findings   # or: uv tool install --from . afh-findings
+uv tool install git+https://github.com/atomsforhumanity/afh-publishing   # or: uv tool install --from . afh-publishing
 ```
 
-`~/.config/afh-findings/config.toml` (ask an admin for an R2 API token):
+`~/.config/afh-publishing/config.toml` (ask an admin for an R2 API token):
 
 ```toml
 publisher = "Your Name"
@@ -51,7 +61,7 @@ secret_access_key = "<r2 secret access key>"
 # internal_hosts = ["my-laptop"]   # extra names the privacy scan should block
 ```
 
-Every setting can also come from an `AFH_FINDINGS_<NAME>` environment variable.
+Every setting can also come from an `AFH_PUBLISHING_<NAME>` environment variable.
 `--store file:/some/dir` publishes into a local folder instead, for trying things out.
 
 ## The core standard
@@ -118,7 +128,7 @@ R2 bucket afh-findings (private; only the Worker reads it)
   `If-None-Match: *`, which R2 checks atomically: two people publishing at once get different
   numbers, and nothing published is ever replaced. Files go into the claimed prefix; the
   registry is updated last with `If-Match`. An interrupted publish of the same bundle resumes.
-- **The registry is a cache.** `afh-findings reindex` rebuilds it from the version records and
+- **The registry is a cache.** `afh-publish finding reindex` rebuilds it from the version records and
   events alone.
 - **The Worker** (`worker/`) serves `/Fnnnn/` (latest, in place), `/Fnnnn/vN/` (fixed),
   `/Fnnnn/_about` (files, checksums, history, citation), the home page, `/about`, `/feed.xml`,
@@ -142,16 +152,16 @@ Then create R2 API tokens for publishers in the Cloudflare dashboard (R2 → Man
 `wrangler.jsonc` to show a "Report a problem" link.
 
 - **Rehearse** on the `afh-findings-test` bucket before anything irreversible: publish with
-  `AFH_FINDINGS_BUCKET=afh-findings-test afh-findings publish ...`, then view it with
+  `AFH_PUBLISHING_BUCKET=afh-findings-test afh-publish finding publish ...`, then view it with
   `cd worker && npx wrangler dev --remote` (which reads the test bucket). Published versions in
   the real bucket can't be taken back, and their numbers are used up.
-- **Retract** a wrong finding: `afh-findings status F0012 retract --reason "..."`. It stays readable.
+- **Retract** a wrong finding: `afh-publish finding status F0012 retract --reason "..."`. It stays readable.
 - **Withdraw** content that should never have been public:
-  `afh-findings status F0012 withdraw --reason "..."`. The site answers 410 at once. The files
+  `afh-publish finding status F0012 withdraw --reason "..."`. The site answers 410 at once. The files
   stay in the private bucket until you delete them:
   `npx wrangler r2 object delete afh-findings/F0012/v1/<file> --remote` (or in the dashboard).
-- **Link a write-up:** `afh-findings status F0012 link --stacks-url https://thestacks.org/... [--doi 10....]`.
-- **Check a version:** `afh-findings verify F0012/v1` downloads it and checks every checksum.
+- **Link a write-up:** `afh-publish finding status F0012 link --stacks-url https://thestacks.org/... [--doi 10....]`.
+- **Check a version:** `afh-publish finding verify F0012/v1` downloads it and checks every checksum.
 
 ## Development
 

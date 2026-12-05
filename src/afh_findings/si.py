@@ -424,7 +424,7 @@ def _release_doc(
         "site": site_name,
         "released": now(),
         "publisher": publisher,
-        "tool": f"afh-findings {__version__}",
+        "tool": f"afh-publishing {__version__}",
         "entry": "index.html" if any(f["path"] == "index.html" for f in files) else None,
         "feature": feature,
         "file_count": len(files),

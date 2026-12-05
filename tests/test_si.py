@@ -1,4 +1,4 @@
-"""afh-findings si: write-once SI versions for publications.afh.org, against a local folder."""
+"""afh-publish si: write-once SI versions for publications.afh.org, against a local folder."""
 
 from __future__ import annotations
 

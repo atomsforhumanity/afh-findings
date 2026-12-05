@@ -1,6 +1,6 @@
 """What gets added to every published HTML page.
 
-The Worker and `afh-findings preview` add the same three things to a page's <head>:
+The Worker and `afh-publish finding preview` add the same three things to a page's <head>:
 citation meta tags, a JSON description of the finding, and /_static/bar.js, which draws
 the header bar (ID, version, status, cite, files, warnings about old or retracted
 versions) in a Shadow DOM so it can't clash with the page's own styles.

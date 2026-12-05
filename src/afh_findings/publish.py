@@ -112,7 +112,7 @@ def _build(
         private_code=checked.private_code,
         affiliation=cfg.affiliation,
         site_url=cfg.site_url,
-        tool_version=f"afh-findings {__version__}",
+        tool_version=f"afh-publishing {__version__}",
     )
 
 
@@ -412,7 +412,7 @@ def pull(
     }
     header = (
         f"# Pulled from {finding_id} version {v} ({m['published'][:10]}). Edit this folder, then publish the\n"
-        f"# next version with:\n#   afh-findings publish <this folder> --revise {finding_id} "
+        f"# next version with:\n#   afh-publish finding publish <this folder> --revise {finding_id} "
         '--change corrected|expanded|strengthened|weakened|revised --summary "what changed and why"\n'
         "# The pages hold the number and version as they were filled in at publish; update any\n"
         "# version text in them (or use {{FINDING_VERSION}}).\n"

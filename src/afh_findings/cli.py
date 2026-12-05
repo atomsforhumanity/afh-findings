@@ -1,4 +1,9 @@
-"""afh-findings: check, preview and publish findings to findings.afh.org."""
+"""afh-publish: publish Atoms for Humanity research.
+
+  afh-publish finding <command>   findings at findings.afh.org (new, check, preview, publish, ...)
+  afh-publish si <command>        supporting information at publications.afh.org
+
+The `finding` word is optional, and `afh-findings` (the old name) still works."""
 
 from __future__ import annotations
 
@@ -44,7 +49,7 @@ def cmd_new(args: argparse.Namespace) -> int:
             (target / item.name).write_text(text, encoding="utf-8")
     (target / "data").mkdir(exist_ok=True)
     print(f"Started a finding in {target}. Edit finding.yaml and index.html, then:")
-    print(f"  afh-findings check {target}\n  afh-findings preview {target}")
+    print(f"  afh-publish finding check {target}\n  afh-publish finding preview {target}")
     return 0
 
 
@@ -79,7 +84,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                     private_code=checked.private_code,
                     affiliation=cfg.affiliation,
                     site_url=cfg.site_url,
-                    tool_version=f"afh-findings {__version__}",
+                    tool_version=f"afh-publishing {__version__}",
                 )
                 ok, out = checks.run_check_command(built.root, checked.source.core["check"])
             print(out)
@@ -113,7 +118,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
     cfg = _cfg(args)
     if not cfg.publisher:
         print(
-            'Set publisher = "Your Name" in ~/.config/afh-findings/config.toml (or --publisher).',
+            'Set publisher = "Your Name" in ~/.config/afh-publishing/config.toml (or --publisher).',
             file=sys.stderr,
         )
         return 1
@@ -235,7 +240,7 @@ def cmd_pull(args: argparse.Namespace) -> int:
         f"{info['finding_id']} v{info['version']} is in {info['dest']} with a finding.yaml to edit."
     )
     print(
-        f'  Then: afh-findings publish {args.dir} --revise {info["finding_id"]} --change <type> --summary "..."'
+        f'  Then: afh-publish finding publish {args.dir} --revise {info["finding_id"]} --change <type> --summary "..."'
     )
     return 0
 
@@ -391,9 +396,14 @@ def cmd_si_promote(args: argparse.Namespace) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="afh-findings", description=__doc__)
-    p.add_argument("--version", action="version", version=f"afh-findings {__version__}")
-    p.add_argument("--config", help="settings file (default ~/.config/afh-findings/config.toml)")
+    name = Path(sys.argv[0]).name
+    p = argparse.ArgumentParser(
+        prog=name if name in ("afh-publish", "afh-findings") else "afh-publish",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--version", action="version", version=f"afh-publishing {__version__}")
+    p.add_argument("--config", help="settings file (default ~/.config/afh-publishing/config.toml)")
     p.add_argument("--store", help="'r2' (default) or 'file:/path' to publish into a local folder")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -556,8 +566,23 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _drop_finding_word(argv: list[str]) -> list[str]:
+    """`afh-publish finding publish X` is `afh-findings publish X`: drop the group word that
+    comes after the global options."""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--config", "--store"):
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return argv[:i] + argv[i + 1 :] if a in ("finding", "findings") else argv
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    args = parser().parse_args(_drop_finding_word(list(sys.argv[1:] if argv is None else argv)))
     try:
         return int(args.func(args))
     except ValueError as exc:

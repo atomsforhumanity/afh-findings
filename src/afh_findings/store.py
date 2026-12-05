@@ -385,7 +385,7 @@ def open_bucket(cfg: Config, bucket: str, key_id: str | None, secret: str | None
         raise ValueError(
             "R2 settings missing: "
             + ", ".join(missing)
-            + " (set them in ~/.config/afh-findings/config.toml or AFH_FINDINGS_* env vars)"
+            + " (set them in ~/.config/afh-publishing/config.toml or AFH_PUBLISHING_* env vars)"
         )
     assert cfg.r2_endpoint and key_id and secret
     return R2Store(cfg.r2_endpoint, bucket, key_id, secret)

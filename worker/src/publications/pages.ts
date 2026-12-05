@@ -15,7 +15,7 @@ export interface View {
 
 const SITE_NAME = "AFH Publications";
 const FINDINGS_URL = "https://findings.afh.org";
-const REPO_URL = "https://github.com/atomsforhumanity/afh-findings";
+const REPO_URL = "https://github.com/atomsforhumanity/afh-publishing";
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export const longDate = (iso: string | null | undefined): string => {

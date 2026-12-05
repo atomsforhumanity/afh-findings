@@ -1,7 +1,7 @@
 [project]
-name = "afh-findings"
+name = "afh-publishing"
 version = "0.1.0"
-description = "Publish Atoms for Humanity findings: versioned, self-contained result pages with their data, served at findings.afh.org."
+description = "Publish Atoms for Humanity research: findings at findings.afh.org and supporting information at publications.afh.org, versioned and self-contained."
 readme = "README.md"
 authors = [{ name = "Colton Hicks", email = "github@coltonhicks.com" }]
 requires-python = ">=3.11"
@@ -23,11 +23,12 @@ classifiers = [
 ]
 
 [project.scripts]
-afh-findings = "afh_findings.cli:main"
+afh-publish = "afh_findings.cli:main"
+afh-findings = "afh_findings.cli:main"  # the old name, kept working
 
 [project.urls]
 Homepage = "https://findings.afh.org"
-Source = "https://github.com/atomsforhumanity/afh-findings"
+Source = "https://github.com/atomsforhumanity/afh-publishing"
 
 [dependency-groups]
 dev = [

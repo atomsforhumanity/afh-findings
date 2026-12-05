@@ -7,7 +7,7 @@ supporting information (SI): interactive figures, tables and downloads.
 - **The list comes from The Stacks.** The site reads The Stacks' public API
   (`GET /orgs/atoms-for-humanity/publications`), so a post appears here a few minutes after it
   is published there. Nothing has to be registered.
-- **The SI is ours.** You release it with `afh-findings si push`, as a folder of static files.
+- **The SI is ours.** You release it with `afh-publish si push`, as a folder of static files.
 - **The publication's slug on The Stacks joins the two.** SI for
   `https://thestacks.org/publications/<slug>` lives at `https://publications.afh.org/<slug>/`.
 
@@ -40,7 +40,7 @@ can't change, so neither can the SI it links to:
 ## Releasing SI
 
 Setup (once): install the tool and ask Colton for the publications upload token. Put the token
-in `~/.config/afh-findings/config.toml` beside any findings settings, and `chmod 600` the file:
+in `~/.config/afh-publishing/config.toml` beside any findings settings, and `chmod 600` the file:
 
 ```toml
 publisher = "Your Name"
@@ -50,19 +50,19 @@ publications_secret_access_key = "<r2 secret access key>"
 ```
 
 ```bash
-uv tool install git+https://github.com/atomsforhumanity/afh-findings
+uv tool install git+https://github.com/atomsforhumanity/afh-publishing
 ```
 
 Then, for a folder `si/` and the post `https://thestacks.org/publications/result-claisen-chair-boat`:
 
 ```bash
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --dry-run
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --feature figure-tour.html
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --staging --replace   # iterate
-afh-findings si push si/ --slug result-claisen-chair-boat --version 1 --feature figure-tour.html  # release
-afh-findings si list
-afh-findings si verify result-claisen-chair-boat 1
-afh-findings si promote result-claisen-chair-boat 1   # copy the checked staging version to live
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1 --staging --dry-run
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1 --staging --feature figure-tour.html
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1 --staging --replace   # iterate
+afh-publish si push si/ --slug result-claisen-chair-boat --version 1 --feature figure-tour.html  # release
+afh-publish si list
+afh-publish si verify result-claisen-chair-boat 1
+afh-publish si promote result-claisen-chair-boat 1   # copy the checked staging version to live
 ```
 
 **Releasing what you checked:** `si promote` copies a version from staging to the live site
@@ -99,7 +99,7 @@ anchor. Each of those posts' pages on this site then links to the shared SI, sta
 the pages it cites:
 
 ```bash
-afh-findings si push si/ --slug method-reaction-channel-sampling --version 1 --staging \
+afh-publish si push si/ --slug method-reaction-channel-sampling --version 1 --staging \
   --also-for result-claisen-chair-boat=s/claisen.html \
   --also-for result-dft-transfer=s/dft-50.html --also-for result-dft-transfer=dft/index.html
 ```

@@ -29,7 +29,7 @@ export function formatBytes(n: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
-export const REPO_URL = "https://github.com/atomsforhumanity/afh-findings";
+export const REPO_URL = "https://github.com/atomsforhumanity/afh-publishing";
 
 // The Atoms for Humanity mark, as on afh.org.
 export const BRAND_MARK = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><g class="orbit"><ellipse cx="32" cy="32" rx="25" ry="9" transform="rotate(30 32 32)"/><ellipse cx="32" cy="32" rx="25" ry="9" transform="rotate(-30 32 32)"/><ellipse cx="32" cy="32" rx="25" ry="9" transform="rotate(90 32 32)"/></g><circle class="nucleus" cx="32" cy="32" r="7"/><path class="earth" d="M27 31c4-4 7-2 10-5M27 35c4-2 7 3 11 0"/></svg>`;
