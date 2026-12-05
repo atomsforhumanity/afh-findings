@@ -101,8 +101,8 @@ or CC-BY-4.0 when a source is CC-BY. The tool writes `LICENSE.md` into every ver
 ## Profiles: project rules
 
 A profile adds rules on top of the core standard. It is a module in
-`src/afh_findings/profiles/` with a `check(source, files)` function and, optionally, its own
-block in `finding.yaml` with a JSON Schema. `src/afh_findings/projects.toml` lists the profiles
+`src/afh_publishing/findings/profiles/` with a `check(source, files)` function and, optionally, its own
+block in `finding.yaml` with a JSON Schema. `src/afh_publishing/findings/profiles/projects.toml` lists the profiles
 every finding in a project must pass, so a `project: mepd` finding is always checked against
 `mepd`. A finding can add others with `profiles: [...]`; `--profile-file rules.py` tries out a
 profile before it's added here.
@@ -166,9 +166,27 @@ Then create R2 API tokens for publishers in the Cloudflare dashboard (R2 → Man
 ## Development
 
 ```
-uv sync && uv run pytest && uv run ruff check . && uv run mypy src
-cd worker && npm install && npm test && npm run typecheck
+uv sync && uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run mypy
+cd worker && npm ci && npm run typecheck && npm test
 ```
 
-The Worker tests run in the Workers runtime against a bucket written by the real Python
-publisher (`scripts/make_worker_fixture.py`), so the two sides can't drift apart silently.
+```
+src/afh_publishing/
+  cli/              the command line: __init__ (parser, main), findings, si, common
+  findings/         findings.afh.org: bundle, checks, links, manifest, page, preview,
+                    publish, registry, profiles/, schema/, templates/
+  si.py             publications.afh.org: plan, push, promote, verify a release
+  store.py          R2 and a local folder behind one interface (conditional writes)
+  files.py          content types, checksums, page titles, FileEntry
+  privacy.py        the scan every upload runs
+  config.py clock.py errors.py issues.py
+worker/src/
+  shared/           http.ts (responses, R2 objects, ranges, static files), html.ts (page shell)
+  findings/         the findings.afh.org Worker (wrangler.jsonc)
+  publications/     the publications.afh.org Worker (wrangler.publications.jsonc)
+worker/test/{findings,publications}/
+```
+
+The Worker tests run in the Workers runtime against buckets written by the real Python CLI
+(`scripts/make_worker_fixture.py` for findings, `scripts/make_si_fixture.py` for SI), so the
+two sides can't drift apart silently.

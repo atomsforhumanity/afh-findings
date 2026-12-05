@@ -71,7 +71,8 @@ exactly as it is there, server-side, so nothing is uploaded twice. Prefer it to 
 
 What `si push` does:
 - It takes every file in the folder. It skips hidden files (`.DS_Store`, `.git/`) and refuses
-  symbolic links, names containing `? # % \ " < >`, and files named `_release.json`.
+  symbolic links, names containing `? # % \ " < >`, and the names the tool writes
+  (`_release.json`, `_files.jsonl.gz`, `_claim.json`).
 - It runs the privacy scan on every file, archives included, and blocks:
   - home paths;
   - machine paths (`/nvme1/...`, `/srv/...`, `/scratch/...`, `/mnt/...`, `/tmp/...`);
@@ -84,8 +85,12 @@ What `si push` does:
   CSV, BibTeX, SVG, chemistry files).
 - It records the `<title>` of each HTML page. The publication's page lists the SI's pages by
   these titles, so give every page a real `<title>`.
-- It uploads the files, then seals the version by writing `_release.json` last. Until then, the
-  site serves nothing from that version. If a push is interrupted, running it again finishes it.
+- On the live site it first claims the version (`_claim.json`), so two pushes of one version
+  can't mix their files. It uploads the files, then seals the version by writing
+  `_release.json` last. Until then, the site serves nothing from that version.
+- If a live push is interrupted, its claim stays. Run the same command with `--resume` to take
+  it over and finish, once you're sure the other run has stopped. On staging, just run it again
+  (with `--replace` if it was sealed).
 - On the live site it asks for confirmation; `--yes` skips the prompt. `--dry-run` lists what
   would be uploaded.
 
