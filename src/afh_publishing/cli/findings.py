@@ -10,8 +10,10 @@ import tempfile
 from importlib import resources
 from pathlib import Path
 
-from afh_publishing import __version__
+from afh_publishing import TOOL
 from afh_publishing.cli.common import confirm, load_config, print_issues
+from afh_publishing.clock import now
+from afh_publishing.errors import PublishingError
 from afh_publishing.findings import bundle, checks, preview, publish, registry
 from afh_publishing.store import open_store
 
@@ -52,21 +54,21 @@ def cmd_check(args: argparse.Namespace) -> int:
         if checked.source and checked.source.core.get("check") and args.run_check:
             # Exactly as at publish: from a fresh copy of the files that would be published
             # (no finding.yaml, generated files added).
-            with tempfile.TemporaryDirectory(prefix="afh-findings-check-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="afh-publishing-check-") as tmp:
                 built = bundle.build(
                     checked.source,
                     checked.files,
                     Path(tmp) / "version",
                     finding_id="F0000",
                     version=1,
-                    published=registry.now(),
+                    published=now(),
                     publisher=cfg.publisher,
                     change=None,
                     profiles={},
                     private_code=checked.private_code,
                     affiliation=cfg.affiliation,
                     site_url=cfg.site_url,
-                    tool_version=f"afh-publishing {__version__}",
+                    tool_version=TOOL,
                 )
                 ok, out = checks.run_check_command(built.root, checked.source.core["check"])
             print(out)
@@ -110,7 +112,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             network=not args.offline,
             skip_profiles=args.skip_profiles,
         )
-    except publish.PublishError as exc:
+    except PublishingError as exc:
         print_issues(exc.issues)
         print(f"Not published: {exc}", file=sys.stderr)
         return 1
@@ -146,7 +148,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             by=cfg.publisher,
             at=args.at,
         )
-    except publish.PublishError as exc:
+    except PublishingError as exc:
         print(f"Nothing changed: {exc}", file=sys.stderr)
         return 1
     print(f"{args.id}: {args.action} recorded")
@@ -183,13 +185,13 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 def cmd_reindex(args: argparse.Namespace) -> int:
     store = open_store(load_config(args))
-    index, incomplete = registry.rebuild(store)
-    for key in incomplete:
+    rebuilt = registry.rebuild(store)
+    for key in rebuilt.incomplete:
         print(f"  skipped (files missing, an interrupted publish?): {key}")
-    print(f"{len(index['findings'])} findings rebuilt from {store.describe()}")
+    print(f"{len(rebuilt.index['findings'])} findings rebuilt from {store.describe()}")
     if args.dry_run:
         return 0
-    registry.write(store, index)
+    registry.write(store, rebuilt)
     print("registry written")
     return 0
 
@@ -201,7 +203,7 @@ def cmd_pull(args: argparse.Namespace) -> int:
         info = publish.pull(
             open_store(cfg), fid, int(v) if v else None, Path(args.dir), cfg.site_url
         )
-    except publish.PublishError as exc:
+    except PublishingError as exc:
         print(f"Not pulled: {exc}", file=sys.stderr)
         return 1
     print(

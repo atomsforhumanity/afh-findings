@@ -154,7 +154,7 @@ def run_check_command(
     built_root: Path, command: str, timeout: int = CHECK_TIMEOUT
 ) -> tuple[bool, str]:
     """Run the finding's check from a fresh copy of the published files, as a reader would."""
-    with tempfile.TemporaryDirectory(prefix="afh-findings-check-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="afh-publishing-check-") as tmp:
         work = Path(tmp) / "bundle"
         shutil.copytree(
             built_root, work, ignore=shutil.ignore_patterns("F[0-9][0-9][0-9][0-9]-v*.zip*")

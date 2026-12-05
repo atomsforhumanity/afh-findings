@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from afh_publishing import __version__, files
+from afh_publishing import TOOL, files
+from afh_publishing.clock import now
 from afh_publishing.config import Config
-from afh_publishing.findings import bundle, checks, page, registry
+from afh_publishing.findings import bundle, checks, page
 
 
 def static_file(rel: str) -> bytes | None:
@@ -162,21 +163,21 @@ def serve(
         log(f"  {issue}")
     if checked.source is None:
         raise SystemExit("cannot preview: finding.yaml is missing or unreadable")
-    with tempfile.TemporaryDirectory(prefix="afh-findings-preview-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="afh-publishing-preview-") as tmp:
         built = bundle.build(
             checked.source,
             checked.files,
             Path(tmp) / "version",
             finding_id=finding_id,
             version=version,
-            published=registry.now(),
+            published=now(),
             publisher=cfg.publisher,
             change=None,
             profiles={n: "preview" for n in checked.profiles},
             private_code=[],
             affiliation=cfg.affiliation,
             site_url=cfg.site_url,
-            tool_version=f"afh-publishing {__version__}",
+            tool_version=TOOL,
         )
         meta = page.meta(built.manifest, latest=version, preview=True)
         values = bundle.placeholder_values(

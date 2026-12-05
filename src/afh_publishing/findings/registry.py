@@ -12,9 +12,11 @@ import json
 import re
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from typing import Any
 
+from afh_publishing.clock import now
+from afh_publishing.errors import PublishingError
 from afh_publishing.store import PreconditionFailed, Store
 
 INDEX_KEY = "_registry/index.json"
@@ -22,10 +24,6 @@ MANIFEST_KEY = re.compile(r"^(F\d{4})/v(\d+)/finding\.json$")
 EVENT_KEY = re.compile(r"^(F\d{4})/_events/[^/]+\.json$")
 EVENT_TYPES = ("retract", "withdraw", "restore", "supersede", "link")
 STATES = {"retract": "retracted", "withdraw": "withdrawn", "restore": "active"}
-
-
-def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def empty() -> dict[str, Any]:
@@ -64,7 +62,7 @@ def update(
             return new
         except PreconditionFailed:
             time.sleep(0.2 * (attempt + 1))
-    raise RuntimeError("the registry kept changing underneath us; try again")
+    raise PublishingError("the registry kept changing underneath us; try again")
 
 
 def next_id(index: dict[str, Any]) -> str:
@@ -191,8 +189,17 @@ def complete_versions(store: Store) -> tuple[list[dict[str, Any]], list[str]]:
     return good, incomplete
 
 
-def rebuild(store: Store) -> tuple[dict[str, Any], list[str]]:
-    """Recreate the index from versions and events alone, in the order they happened."""
+@dataclass
+class Rebuilt:
+    index: dict[str, Any]
+    incomplete: list[str]  # version prefixes skipped because files are missing
+    etag: str | None  # of the index as it was before the rebuild started
+
+
+def rebuild(store: Store) -> Rebuilt:
+    """Recreate the index from versions and events alone, in the order they happened. The
+    index's ETag is read first, so `write` refuses if anyone published in the meantime."""
+    _old, etag = load(store)
     manifests, incomplete = complete_versions(store)
     events = []
     for key in store.list(""):
@@ -210,15 +217,21 @@ def rebuild(store: Store) -> tuple[dict[str, Any], list[str]]:
         else:
             apply_event(index, item)
     index["updated"] = now()
-    return index, incomplete
+    return Rebuilt(index, incomplete, etag)
 
 
-def write(store: Store, index: dict[str, Any]) -> None:
-    _old, etag = load(store)
-    store.put_bytes(
-        INDEX_KEY,
-        dumps(index),
-        "application/json; charset=utf-8",
-        if_none_match=etag is None,
-        if_match=etag,
-    )
+def write(store: Store, rebuilt: Rebuilt) -> None:
+    """Replace the index with a rebuilt one, unless it changed since the rebuild began."""
+    try:
+        store.put_bytes(
+            INDEX_KEY,
+            dumps(rebuilt.index),
+            "application/json; charset=utf-8",
+            if_none_match=rebuilt.etag is None,
+            if_match=rebuilt.etag,
+        )
+    except PreconditionFailed as exc:
+        raise PublishingError(
+            "the registry changed while it was being rebuilt (a publish or status change); "
+            "nothing was written, run reindex again"
+        ) from exc

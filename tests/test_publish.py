@@ -7,6 +7,7 @@ import zipfile
 import pytest
 from conftest import FINDING_YAML, make_bundle
 
+from afh_publishing.errors import PublishingError
 from afh_publishing.findings import bundle, checks, publish, registry
 from afh_publishing.store import FileStore, PreconditionFailed
 
@@ -70,7 +71,7 @@ def test_archive_is_byte_reproducible_and_complete(bundle_dir, cfg, tmp_path):
 
 def test_revise_needs_change_and_adds_version(bundle_dir, cfg, store):
     pub(bundle_dir, cfg, store)
-    with pytest.raises(publish.PublishError, match="needs --change"):
+    with pytest.raises(PublishingError, match="needs --change"):
         pub(bundle_dir, cfg, store, revise="F0001")
     r = pub(
         bundle_dir,
@@ -125,7 +126,7 @@ def test_nothing_is_overwritten(bundle_dir, cfg, store):
 
 def test_builds_on_must_exist(tmp_path, cfg, store):
     b = make_bundle(tmp_path / "b", yaml_text=FINDING_YAML + "builds_on: [F0007/v1]\n")
-    with pytest.raises(publish.PublishError, match="builds_on"):
+    with pytest.raises(PublishingError, match="builds_on"):
         pub(b, cfg, store)
 
 
@@ -137,7 +138,7 @@ def test_check_command_runs_from_published_copy(tmp_path, cfg, store):
     r = pub(make_bundle(tmp_path / "ok", yaml_text=text), cfg, store)
     assert r.finding_id == "F0001"
     bad = FINDING_YAML + 'check: python3 -c "import sys; sys.exit(4)"\n'
-    with pytest.raises(publish.PublishError, match="failed"):
+    with pytest.raises(PublishingError, match="failed"):
         pub(make_bundle(tmp_path / "bad", yaml_text=bad), cfg, store)
 
 
@@ -153,10 +154,11 @@ def test_status_events_and_rebuild(bundle_dir, cfg, store):
     )
     publish.set_status(store, "F0002", "retract", reason="wrong basis set", by="Ada")
     publish.set_status(store, "F0001", "link", stacks_url="https://thestacks.org/publications/x")
-    with pytest.raises(publish.PublishError):
+    with pytest.raises(PublishingError):
         publish.set_status(store, "F0002", "withdraw")  # needs a reason
     live, _ = registry.load(store)
-    rebuilt, incomplete = registry.rebuild(store)
+    result = registry.rebuild(store)
+    rebuilt, incomplete = result.index, result.incomplete
     assert incomplete == []
     strip = lambda idx: {k: {kk: vv for kk, vv in v.items()} for k, v in idx["findings"].items()}  # noqa: E731
     assert strip(rebuilt) == strip(live)
@@ -167,7 +169,7 @@ def test_status_events_and_rebuild(bundle_dir, cfg, store):
 def test_withdrawn_cannot_be_revised(bundle_dir, cfg, store):
     pub(bundle_dir, cfg, store)
     publish.set_status(store, "F0001", "withdraw", reason="contained partner data")
-    with pytest.raises(publish.PublishError, match="withdrawn"):
+    with pytest.raises(PublishingError, match="withdrawn"):
         pub(bundle_dir, cfg, store, revise="F0001", change={"type": "corrected", "summary": "x"})
 
 
@@ -182,7 +184,7 @@ def test_skip_profiles_is_recorded(tmp_path, cfg, store):
         "mepd:\n  level_of_theory: g-xTB\n  software: [mepd]\n  sampling: all of them, in file order\n"
     )
     b = make_bundle(tmp_path / "b", yaml_text=text)
-    with pytest.raises(publish.PublishError):
+    with pytest.raises(PublishingError):
         pub(b, cfg, store)  # the mepd rules aren't met
     r = pub(b, cfg, store, skip_profiles=True)
     manifest = json.loads(store.get(f"{r.finding_id}/v1/finding.json")[0])
@@ -220,5 +222,5 @@ def test_pull_then_revise(tmp_path, cfg, store):
     ):
         assert new[key] == old[key], key
     assert r.version == 2
-    with pytest.raises(publish.PublishError, match="not empty"):
+    with pytest.raises(PublishingError, match="not empty"):
         publish.pull(store, "F0001", 1, dest)
