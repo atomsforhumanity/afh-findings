@@ -9,17 +9,30 @@ const SI_TTL_MS = 30_000;
 const MAX_DETAILS = 40; // publications whose full record is fetched per rebuild (subrequest budget)
 
 // The Stacks' publication types, as authors pick them; the first tag carries it.
+// The Stacks' publication types, in the order its docs list them
+// (docs.thestacks.org, "Publication types"). Authors tag each post with its type.
 export const KINDS = [
-  "Result",
-  "Method",
-  "Dataset",
-  "Resource",
-  "Observation",
   "Idea",
   "Open question",
-  "Perspective",
-  "Negative data",
+  "Observation",
+  "Method",
+  "Result",
+  "Dataset",
+  "Resource",
   "Informative failure",
+  "Perspective",
+];
+
+// Tags (lowercase) and slug prefixes that name each type. "Negative data" and "Informative
+// failure" are two tags for one type.
+const KIND_BY_TAG = new Map<string, string>([
+  ...KINDS.map((k): [string, string] => [k.toLowerCase(), k]),
+  ["negative data", "Informative failure"],
+  ["negative data / informative failure", "Informative failure"],
+]);
+const KIND_BY_SLUG_PREFIX: [string, string][] = [
+  ...KINDS.map((k): [string, string] => [`${k.toLowerCase().replace(/ /g, "-")}-`, k]),
+  ["negative-data-", "Informative failure"],
 ];
 
 const caches = new Map<string, Catalog>(); // by bucket name ("live" | "staging")
@@ -65,15 +78,12 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export function kindOf(tags: string[], slug: string): { kind: string; topics: string[] } {
-  const lower = KINDS.map((k) => k.toLowerCase());
-  const i = tags.findIndex((t) => lower.includes(t.toLowerCase()) || t.toLowerCase().startsWith("negative data"));
+  const i = tags.findIndex((t) => KIND_BY_TAG.has(t.trim().toLowerCase()));
   if (i >= 0) {
-    const t = tags[i];
-    const kind = KINDS[lower.indexOf(t.toLowerCase())] ?? t;
+    const kind = KIND_BY_TAG.get(tags[i].trim().toLowerCase()) as string;
     return { kind, topics: tags.filter((_, j) => j !== i) };
   }
-  const prefix = slug.split("-")[0];
-  const fromSlug = KINDS.find((k) => k.toLowerCase() === prefix);
+  const fromSlug = KIND_BY_SLUG_PREFIX.find(([prefix]) => slug.startsWith(prefix))?.[1];
   return { kind: fromSlug ?? "Publication", topics: tags };
 }
 
