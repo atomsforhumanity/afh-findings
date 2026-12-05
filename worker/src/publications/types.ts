@@ -11,6 +11,7 @@ export interface Env {
   STACKS_SITE: string; // https://thestacks.org
   STACKS_ORG: string; // atoms-for-humanity
   IMAGE_RESIZE?: string; // non-empty: resize Stacks figures through /cdn-cgi/image/
+  REDIRECTS?: import("./redirects").Redirect[]; // old SI addresses routed to this Worker
 }
 
 export interface ReleaseFile {

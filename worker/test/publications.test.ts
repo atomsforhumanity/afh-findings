@@ -334,6 +334,28 @@ describe("staging", () => {
   });
 });
 
+describe("old addresses", () => {
+  it("redirects public.afh.org/mepd-channels path for path, and leaves the rest alone", async () => {
+    const cases: [string, string][] = [
+      ["https://public.afh.org/mepd-channels", "https://publications.afh.org/method-reaction-channel-sampling/v1/"],
+      ["https://public.afh.org/mepd-channels/", "https://publications.afh.org/method-reaction-channel-sampling/v1/"],
+      ["https://public.afh.org/mepd-channels/s/claisen.html", "https://publications.afh.org/method-reaction-channel-sampling/v1/s/claisen.html"],
+      ["https://public.afh.org/mepd-channels/reactions/index.html?set=valid", "https://publications.afh.org/method-reaction-channel-sampling/v1/reactions/index.html?set=valid"],
+      ["https://public.afh.org/mepd-channels/files/irc_paths.xyz.gz", "https://publications.afh.org/method-reaction-channel-sampling/v1/files/irc_paths.xyz.gz"],
+    ];
+    for (const [from, to] of cases) {
+      const res = await get(from, { redirect: "manual" });
+      expect(res.status, from).toBe(301);
+      expect(res.headers.get("location"), from).toBe(to);
+    }
+    // stacks/ wasn't moved, and other paths aren't ours: both go on to the old origin.
+    globalThis.fetch = vi.fn(async () => new Response("origin")) as typeof fetch;
+    expect(await (await get("https://public.afh.org/mepd-channels/stacks/x.md")).text()).toBe("origin");
+    expect(await (await get("https://public.afh.org/mepd-channelsX/")).text()).toBe("origin");
+    expect(await (await get("https://public.afh.org/mepd-channels/", { method: "POST" })).text()).toBe("origin");
+  });
+});
+
 describe("machine-readable", () => {
   it("serves index.json, the feed and the sitemap", async () => {
     const index = (await (await get(`${LIVE}/index.json`)).json()) as { publications: { slug: string; si: { url: string; feature: string | null }[] }[] };

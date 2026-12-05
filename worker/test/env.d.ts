@@ -12,5 +12,6 @@ declare namespace Cloudflare {
     STACKS_SITE: string;
     STACKS_ORG: string;
     IMAGE_RESIZE?: string;
+    REDIRECTS?: { from: string; to: string; except?: string[] }[];
   }
 }
