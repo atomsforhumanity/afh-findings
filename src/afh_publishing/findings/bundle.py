@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import fnmatch
-import hashlib
-import mimetypes
 import os
 import shutil
 import zipfile
@@ -12,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from afh_publishing.files import FileEntry, sha256_file
 from afh_publishing.findings import manifest as mf
 from afh_publishing.issues import Issue, error, warning
 
@@ -54,77 +53,7 @@ STORED_SUFFIXES = {
     ".npz",
     ".parquet",
 }
-TEXT_TYPES = {
-    ".csv",
-    ".tsv",
-    ".txt",
-    ".md",
-    ".py",
-    ".sh",
-    ".toml",
-    ".yaml",
-    ".yml",
-    ".xyz",
-    ".inp",
-    ".out",
-    ".log",
-    ".in",
-    ".cfg",
-    ".ini",
-    ".r",
-    ".jl",
-    ".f90",
-    ".c",
-    ".h",
-    ".cpp",
-    ".rs",
-    ".ts",
-    ".sdf",
-    ".mol",
-    ".mol2",
-    ".pdb",
-    ".cif",
-    ".gjf",
-    ".com",
-}
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
-
-
-@dataclass(frozen=True)
-class FileEntry:
-    path: str
-    sha256: str
-    size: int
-    content_type: str
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"path": self.path, "sha256": self.sha256, "size": self.size}
-
-
-def content_type(path: str) -> str:
-    suffix = PurePosixPath(path).suffix.lower()
-    if suffix in (".html", ".htm"):
-        return "text/html; charset=utf-8"
-    if suffix in TEXT_TYPES or PurePosixPath(path).name in ("SHA256SUMS", "README", "LICENSE"):
-        return "text/plain; charset=utf-8"
-    if suffix == ".js" or suffix == ".mjs":
-        return "text/javascript; charset=utf-8"
-    if suffix == ".json":
-        return "application/json; charset=utf-8"
-    if suffix == ".css":
-        return "text/css; charset=utf-8"
-    if suffix == ".svg":
-        return "image/svg+xml"
-    guess, _ = mimetypes.guess_type(path)
-    return guess or "application/octet-stream"
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _excluded(rel: PurePosixPath, patterns: list[str]) -> bool:
@@ -273,10 +202,7 @@ def build(
         encoding="utf-8",
     )
     content = sorted([*files, "LICENSE.md"])
-    entries = [
-        FileEntry(rel, sha256_file(out / rel), (out / rel).stat().st_size, content_type(rel))
-        for rel in content
-    ]
+    entries = [FileEntry.of(out, rel) for rel in content]
     manifest = mf.published_manifest(
         source,
         finding_id=finding_id,
@@ -286,27 +212,22 @@ def build(
         change=change,
         profiles=profiles,
         private_code=private_code,
-        files=[e.as_dict() for e in entries],
+        files=[e.manifest_entry() for e in entries],
         affiliation=affiliation,
         tool_version=tool_version,
     )
     (out / "finding.json").write_bytes(mf.dumps(manifest))
-    entries.append(_entry(out, "finding.json"))
+    entries.append(FileEntry.of(out, "finding.json"))
     sums = "".join(f"{e.sha256}  {e.path}\n" for e in sorted(entries, key=lambda e: e.path))
     (out / "SHA256SUMS").write_text(sums, encoding="utf-8")
-    entries.append(_entry(out, "SHA256SUMS"))
+    entries.append(FileEntry.of(out, "SHA256SUMS"))
     archive = f"{finding_id}-v{version}.zip"
     _zip(out, sorted(e.path for e in entries), out / archive, prefix=f"{finding_id}-v{version}")
-    entries.append(_entry(out, archive))
+    entries.append(FileEntry.of(out, archive))
     digest = sha256_file(out / archive)
     (out / f"{archive}.sha256").write_text(f"{digest}  {archive}\n", encoding="utf-8")
-    entries.append(_entry(out, f"{archive}.sha256"))
+    entries.append(FileEntry.of(out, f"{archive}.sha256"))
     return Built(out, finding_id, version, manifest, sorted(entries, key=lambda e: e.path))
-
-
-def _entry(root: Path, rel: str) -> FileEntry:
-    p = root / rel
-    return FileEntry(rel, sha256_file(p), p.stat().st_size, content_type(rel))
 
 
 def _zip(root: Path, rels: list[str], target: Path, prefix: str) -> None:

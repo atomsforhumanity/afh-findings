@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from afh_publishing import __version__
+from afh_publishing import __version__, files
 from afh_publishing.config import Config
 from afh_publishing.findings import bundle, checks, registry
 from afh_publishing.issues import Issue, warning
@@ -188,9 +188,9 @@ def publish(
                 store.put_bytes(
                     claim,
                     manifest_bytes,
-                    bundle.content_type("finding.json"),
+                    files.content_type("finding.json"),
                     if_none_match=True,
-                    metadata={"sha256": bundle.sha256_file(built.root / "finding.json")},
+                    metadata={"sha256": files.sha256_file(built.root / "finding.json")},
                 )
                 break
             except PreconditionFailed:
